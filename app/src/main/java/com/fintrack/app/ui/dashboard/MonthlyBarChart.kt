@@ -39,6 +39,14 @@ import com.fintrack.app.domain.MonthlySummary
 import com.fintrack.app.ui.theme.LocalFintrackColors
 import kotlin.math.max
 
+internal fun shouldShowMonthLabel(index: Int, totalCount: Int): Boolean {
+    if (totalCount <= 6) return true
+    val lastIndex = totalCount - 1
+    if (index == lastIndex) return true
+    val step = 2
+    return index % step == 0 && (lastIndex - index) >= step
+}
+
 @Composable
 fun MonthlyBarChart(
     data: List<MonthlySummary>,
@@ -61,14 +69,13 @@ fun MonthlyBarChart(
         if (selectedIndex in data.indices) {
             val selected = data[selectedIndex]
             Spacer(modifier = Modifier.height(10.dp))
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.elevated, RoundedCornerShape(6.dp))
                     .border(1.dp, colors.border, RoundedCornerShape(6.dp))
                     .padding(horizontal = 10.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
                     text = Formatters.formatMonthLabel(selected.month),
@@ -76,7 +83,10 @@ fun MonthlyBarChart(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
                         text = "+${Formatters.formatIdr(selected.income)}",
                         color = colors.income,
@@ -155,7 +165,6 @@ fun MonthlyBarChart(
             val barGap = 2.dp.toPx()
             val barWidth = ((groupWidth * 0.68f) / 2f).coerceIn(4.dp.toPx(), 18.dp.toPx())
             val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-            val labelStep = if (data.size > 6) 2 else 1
 
             data.forEachIndexed { idx, item ->
                 val centerX = leftPad + groupWidth * (idx + 0.5f)
@@ -188,7 +197,7 @@ fun MonthlyBarChart(
                     )
                 }
 
-                if (idx % labelStep == 0 || idx == data.lastIndex) {
+                if (shouldShowMonthLabel(idx, data.size)) {
                     labelPaint.textAlign = android.graphics.Paint.Align.CENTER
                     drawContext.canvas.nativeCanvas.drawText(
                         Formatters.formatMonthLabel(item.month).substringBefore(" "),

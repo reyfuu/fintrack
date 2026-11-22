@@ -30,6 +30,7 @@ data class FintrackUiState(
     val categoryBreakdown: List<CategoryBreakdown> = emptyList(),
     val availableCategories: List<String> = emptyList(),
     val filter: HistoryFilter = HistoryFilter(),
+    val isSaving: Boolean = false,
     val snackbarMessage: String? = null
 )
 
@@ -38,15 +39,20 @@ class FintrackViewModel(
 ) : ViewModel() {
 
     private val filterFlow = MutableStateFlow(HistoryFilter())
+    private val isSavingFlow = MutableStateFlow(false)
     private val snackbarFlow = MutableStateFlow<String?>(null)
 
     val uiState: StateFlow<FintrackUiState> = combine(
         store.observeAll(),
         filterFlow,
+        isSavingFlow,
         snackbarFlow
-    ) { transactions, filter, snackbar ->
+    ) { transactions, filter, isSaving, snackbar ->
         val availableCategories = FintrackAggregator.availableCategories(transactions)
         val effectiveFilter = if (filter.category != null && filter.category !in availableCategories) {
+            filterFlow.update { current ->
+                if (current.category == filter.category) current.copy(category = null) else current
+            }
             filter.copy(category = null)
         } else {
             filter
@@ -60,6 +66,7 @@ class FintrackViewModel(
             categoryBreakdown = FintrackAggregator.computeCategoryBreakdown(transactions),
             availableCategories = availableCategories,
             filter = effectiveFilter,
+            isSaving = isSaving,
             snackbarMessage = snackbar
         )
     }.stateIn(
@@ -88,18 +95,29 @@ class FintrackViewModel(
         snackbarFlow.value = null
     }
 
-    fun saveTransaction(transaction: Transaction, onSuccess: () -> Unit = {}) {
+    fun saveTransaction(
+        transaction: Transaction,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        if (isSavingFlow.value) return
         viewModelScope.launch {
-            runCatching {
-                if (transaction.id == 0L) {
-                    store.insert(transaction)
-                } else {
-                    store.update(transaction)
+            isSavingFlow.value = true
+            try {
+                runCatching {
+                    if (transaction.id == 0L) {
+                        store.insert(transaction)
+                    } else {
+                        store.update(transaction)
+                    }
+                }.onSuccess {
+                    onSuccess()
+                }.onFailure { err ->
+                    val message = "Gagal menyimpan transaksi: ${err.message ?: "Kesalahan tidak diketahui"}"
+                    onError(message)
                 }
-            }.onSuccess {
-                onSuccess()
-            }.onFailure { err ->
-                snackbarFlow.value = "Gagal menyimpan transaksi: ${err.message ?: "Kesalahan tidak diketahui"}"
+            } finally {
+                isSavingFlow.value = false
             }
         }
     }

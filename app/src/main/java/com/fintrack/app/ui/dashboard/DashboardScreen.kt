@@ -125,29 +125,20 @@ fun DashboardScreen(
                     icon = Icons.Default.AccountBalanceWallet,
                     iconTint = if (state.summary.balance >= 0L) colors.income else colors.expense
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    KpiCard(
-                        label = "PEMASUKAN",
-                        value = state.summary.totalIncome,
-                        valueColor = colors.income,
-                        icon = Icons.Default.ArrowUpward,
-                        iconTint = colors.income,
-                        modifier = Modifier.weight(1f),
-                        compact = true
-                    )
-                    KpiCard(
-                        label = "PENGELUARAN",
-                        value = state.summary.totalExpense,
-                        valueColor = colors.expense,
-                        icon = Icons.Default.ArrowDownward,
-                        iconTint = colors.expense,
-                        modifier = Modifier.weight(1f),
-                        compact = true
-                    )
-                }
+                KpiCard(
+                    label = "TOTAL PEMASUKAN",
+                    value = state.summary.totalIncome,
+                    valueColor = colors.income,
+                    icon = Icons.Default.ArrowUpward,
+                    iconTint = colors.income
+                )
+                KpiCard(
+                    label = "TOTAL PENGELUARAN",
+                    value = state.summary.totalExpense,
+                    valueColor = colors.expense,
+                    icon = Icons.Default.ArrowDownward,
+                    iconTint = colors.expense
+                )
             }
         }
 
@@ -318,10 +309,10 @@ private fun WalletCard(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -339,7 +330,7 @@ private fun WalletCard(
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Box(
                     modifier = Modifier

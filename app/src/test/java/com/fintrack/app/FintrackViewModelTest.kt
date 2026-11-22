@@ -115,8 +115,35 @@ class FintrackViewModelTest {
     }
 
     @Test
-    fun storeError_setsSnackbarMessageInsteadOfCrashing() = runTest {
+    fun storeError_surfacesViaOnErrorOnSaveAndSnackbarOnDelete() = runTest {
         val store = FakeTransactionStore(failOnWrite = true)
+        val vm = FintrackViewModel(store)
+        val collectJob = backgroundScope.launch(testDispatcher) { vm.uiState.collect() }
+
+        var saveError: String? = null
+        vm.saveTransaction(
+            transaction = Transaction(
+                type = TransactionType.EXPENSE,
+                amount = 50_000L,
+                category = "Makanan",
+                date = "2026-10-03"
+            ),
+            onError = { saveError = it }
+        )
+
+        assertNotNull(saveError)
+
+        vm.deleteTransaction(99L)
+        assertNotNull(vm.uiState.value.snackbarMessage)
+        vm.clearSnackbar()
+        assertNull(vm.uiState.value.snackbarMessage)
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun categoryFilter_clearedPermanentlyWhenCategoryDeletedAndReAdded() = runTest {
+        val store = FakeTransactionStore()
         val vm = FintrackViewModel(store)
         val collectJob = backgroundScope.launch(testDispatcher) { vm.uiState.collect() }
 
@@ -128,10 +155,22 @@ class FintrackViewModelTest {
                 date = "2026-10-03"
             )
         )
+        vm.setCategoryFilter("Makanan")
+        assertEquals("Makanan", vm.uiState.value.filter.category)
 
-        assertNotNull(vm.uiState.value.snackbarMessage)
-        vm.clearSnackbar()
-        assertNull(vm.uiState.value.snackbarMessage)
+        val txId = vm.uiState.value.transactions.first().id
+        vm.deleteTransaction(txId)
+        assertNull(vm.uiState.value.filter.category)
+
+        vm.saveTransaction(
+            Transaction(
+                type = TransactionType.EXPENSE,
+                amount = 75_000L,
+                category = "Makanan",
+                date = "2026-10-04"
+            )
+        )
+        assertNull(vm.uiState.value.filter.category)
 
         collectJob.cancel()
     }

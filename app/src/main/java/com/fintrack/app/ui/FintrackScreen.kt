@@ -61,6 +61,7 @@ fun FintrackScreen(
     var activeTab by remember { mutableStateOf(FintrackTab.DASHBOARD) }
     var sheetOpen by remember { mutableStateOf(false) }
     var editingTx by remember { mutableStateOf<Transaction?>(null) }
+    var sheetError by remember { mutableStateOf<String?>(null) }
     var pendingDeleteTx by remember { mutableStateOf<Transaction?>(null) }
 
     LaunchedEffect(state.snackbarMessage) {
@@ -72,15 +73,26 @@ fun FintrackScreen(
     if (sheetOpen) {
         TransactionSheet(
             editData = editingTx,
+            isSaving = state.isSaving,
+            externalError = sheetError,
             onDismiss = {
                 sheetOpen = false
                 editingTx = null
+                sheetError = null
             },
             onSave = { tx ->
-                viewModel.saveTransaction(tx) {
-                    sheetOpen = false
-                    editingTx = null
-                }
+                sheetError = null
+                viewModel.saveTransaction(
+                    transaction = tx,
+                    onSuccess = {
+                        sheetOpen = false
+                        editingTx = null
+                        sheetError = null
+                    },
+                    onError = { message ->
+                        sheetError = message
+                    }
+                )
             }
         )
     }

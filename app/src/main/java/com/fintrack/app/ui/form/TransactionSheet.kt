@@ -69,6 +69,8 @@ import java.time.ZoneOffset
 @Composable
 fun TransactionSheet(
     editData: Transaction?,
+    isSaving: Boolean,
+    externalError: String?,
     onDismiss: () -> Unit,
     onSave: (Transaction) -> Unit
 ) {
@@ -160,7 +162,8 @@ fun TransactionSheet(
                 }
             }
 
-            if (errorMsg != null) {
+            val displayedError = errorMsg ?: externalError
+            if (displayedError != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -168,7 +171,7 @@ fun TransactionSheet(
                         .border(1.dp, colors.expense.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    Text(text = errorMsg!!, color = colors.expense, fontSize = 12.sp)
+                    Text(text = displayedError, color = colors.expense, fontSize = 12.sp)
                 }
             }
 
@@ -350,6 +353,7 @@ fun TransactionSheet(
             }
 
             Button(
+                enabled = !isSaving,
                 onClick = {
                     when (val result = TransactionValidator.validate(amountText, category, date, description)) {
                         is ValidationResult.Invalid -> errorMsg = result.message
@@ -381,6 +385,7 @@ fun TransactionSheet(
             ) {
                 Text(
                     text = when {
+                        isSaving -> "Menyimpan…"
                         editData != null -> "Simpan Perubahan"
                         type == TransactionType.INCOME -> "Simpan Pemasukan"
                         else -> "Simpan Pengeluaran"
