@@ -1,5 +1,6 @@
 package com.fintrack.app.ui.form
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -99,44 +100,46 @@ fun TransactionSheet(
     var errorMsg by remember(editData) { mutableStateOf<String?>(null) }
     var ocrSuccessMsg by remember(editData) { mutableStateOf<String?>(null) }
     var isScanningOcr by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var categoryMenuOpen by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
 
     fun applyOcrText(rawText: String) {
         val parsed = ReceiptParser.parse(rawText)
         if (parsed.amount == null && parsed.description == null && parsed.date == null) {
-            errorMsg = "Teks struk tidak terbaca jelas. Coba foto lebih dekat/terang."
+            errorMsg = "Teks nota tidak terbaca jelas. Pastikan foto fokus & cukup cahaya."
             ocrSuccessMsg = null
             return
         }
         errorMsg = null
+        val targetType = parsed.type ?: TransactionType.EXPENSE
+        type = targetType
+        val targetCategory = parsed.category ?: "Belanja"
+        category = if (targetCategory in Categories.forType(targetType)) {
+            targetCategory
+        } else {
+            Categories.forType(targetType).first()
+        }
         parsed.amount?.let { amountText = it.toString() }
         parsed.date?.let { date = it }
         parsed.wallet?.let { wallet = it }
-        parsed.category?.let { guessed ->
-            if (guessed in Categories.forType(type)) {
-                category = guessed
-            } else {
-                type = TransactionType.EXPENSE
-                category = guessed
-            }
-        }
-        parsed.description?.let { desc ->
-            if (description.isBlank()) description = desc
-        }
-        ocrSuccessMsg = "Struk berhasil dipindai. Periksa kembali sebelum menyimpan."
+        parsed.description?.let { desc -> description = desc }
+
+        val amountInfo = parsed.amount?.let { Formatters.formatIdr(it) } ?: "nominal belum terbaca"
+        ocrSuccessMsg = "Nota terbaca ($amountInfo · $category). Periksa sebelum menyimpan."
     }
 
     val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicturePreview()
-    ) { bitmap ->
-        if (bitmap == null) return@rememberLauncherForActivityResult
+        contract = ActivityResultContracts.TakePicture()
+    ) { saved ->
+        val uri = pendingCameraUri
+        if (!saved || uri == null) return@rememberLauncherForActivityResult
         coroutineScope.launch {
             isScanningOcr = true
             errorMsg = null
-            runCatching { ReceiptOcrExtractor.recognizeFromBitmap(bitmap) }
+            runCatching { ReceiptOcrExtractor.recognizeFromUri(context, uri) }
                 .onSuccess { applyOcrText(it) }
-                .onFailure { err -> errorMsg = "Gagal memindai foto: ${err.message ?: "Error OCR"}" }
+                .onFailure { err -> errorMsg = "Gagal memindai foto nota: ${err.message ?: "Error OCR"}" }
             isScanningOcr = false
         }
     }
@@ -230,7 +233,7 @@ fun TransactionSheet(
                 }
             }
 
-            // OCR Action Row (Foto Struk & Pilih Gambar)
+            // OCR Action Row (Foto Struk Resolusi Penuh & Pilih Gambar)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 FieldLabel("SCAN STRUK / NOTA (OCR OFFLINE)")
                 Row(
@@ -242,7 +245,15 @@ fun TransactionSheet(
                         icon = Icons.Default.CameraAlt,
                         enabled = !isScanningOcr && !isSaving,
                         modifier = Modifier.weight(1f),
-                        onClick = { cameraLauncher.launch(null) }
+                        onClick = {
+                            runCatching {
+                                val uri = ReceiptOcrExtractor.createTempCaptureUri(context)
+                                pendingCameraUri = uri
+                                cameraLauncher.launch(uri)
+                            }.onFailure { err ->
+                                errorMsg = "Gagal membuka kamera: ${err.message}"
+                            }
+                        }
                     )
                     OcrActionButton(
                         label = if (isScanningOcr) "Memindai…" else "Pilih Gambar",
@@ -268,7 +279,7 @@ fun TransactionSheet(
                             color = colors.brand
                         )
                         Text(
-                            text = "Membaca teks struk secara offline…",
+                            text = "Membaca teks nota resolusi penuh…",
                             color = colors.muted,
                             fontSize = 12.sp
                         )

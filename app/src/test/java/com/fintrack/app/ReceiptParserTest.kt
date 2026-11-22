@@ -2,7 +2,10 @@ package com.fintrack.app
 
 import com.fintrack.app.domain.ReceiptParser
 import com.fintrack.app.domain.Wallet
+import com.fintrack.app.ui.form.OcrTextLine
+import com.fintrack.app.ui.form.mergeHorizontalOcrLines
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -99,6 +102,63 @@ class ReceiptParserTest {
         val parsed = ReceiptParser.parse(raw)
         assertEquals(50_000L, parsed.amount)
         assertEquals("Kesehatan", parsed.category)
+    }
+
+    @Test
+    fun parse_receiptWithSubtotalTaxAndOcrSpacesPicksGrandTotalFromBottom() {
+        val raw = """
+            WARUNG MAKAN SEDERHANA
+            Tgl: 22/11/2026
+            Nasi Ayam Bakar           25.000
+            Es Teh Manis               5.000
+            Sub Total               Rp 30.000
+            PPN 10%                  Rp 3.000
+            Total Diskon             Rp 2.000
+            TOTAL                   Rp 31. 000,-
+            Tunai                   Rp 50.000,-
+            Kembali                 Rp 19.000,-
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(31_000L, parsed.amount)
+        assertEquals("2026-11-22", parsed.date)
+        assertEquals("Makanan", parsed.category)
+        assertEquals(Wallet.CASH, parsed.wallet)
+    }
+
+    @Test
+    fun parse_genericNotaWithoutKnownKeywordsStillAutoSelectsBelanjaCategory() {
+        val raw = """
+            NOTA KONTAN
+            22-11-2026
+            2 pcs Barang A            15.000
+            1 pcs Barang B            20.000
+            Jumlah                    35.000,-
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(35_000L, parsed.amount)
+        assertNotNull("Category must always auto-select on valid nota", parsed.category)
+        assertEquals("Belanja", parsed.category)
+    }
+
+    @Test
+    fun mergeHorizontalOcrLines_joinsLeftLabelsAndRightAmountsOnSameRow() {
+        // Simulates ML Kit returning left column lines in Block 1 and right column lines in Block 2
+        val lines = listOf(
+            OcrTextLine(text = "TOKO BERKAH JAYA", top = 10, bottom = 30, left = 20),
+            OcrTextLine(text = "Sub Total", top = 100, bottom = 120, left = 20),
+            OcrTextLine(text = "TOTAL", top = 140, bottom = 160, left = 20),
+            OcrTextLine(text = "TUNAI", top = 180, bottom = 200, left = 20),
+            OcrTextLine(text = "Rp 65.000", top = 102, bottom = 122, left = 280),
+            OcrTextLine(text = "Rp 65.000", top = 141, bottom = 161, left = 280),
+            OcrTextLine(text = "Rp 100.000", top = 182, bottom = 202, left = 280)
+        )
+
+        val merged = mergeHorizontalOcrLines(lines)
+        val parsed = ReceiptParser.parse(merged)
+        assertEquals(65_000L, parsed.amount)
+        assertEquals("Belanja", parsed.category)
     }
 
     @Test

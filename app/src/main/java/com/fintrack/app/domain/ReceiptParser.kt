@@ -4,6 +4,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 data class ParsedReceipt(
+    val type: TransactionType? = null,
     val amount: Long? = null,
     val date: String? = null,
     val category: String? = null,
@@ -13,41 +14,64 @@ data class ParsedReceipt(
 
 object ReceiptParser {
 
-    private val totalKeywords = listOf(
+    // Ordered from most specific final-total keywords to general ones
+    private val primaryTotalKeywords = listOf(
         "grand total",
         "total bayar",
         "total belanja",
         "jumlah tagihan",
         "total tagihan",
         "total pembayaran",
-        "nominal",
-        "harga jual",
+        "total harga",
+        "total transaksi",
+        "harus dibayar",
+        "netto",
         "total",
         "jumlah",
+        "jml",
+        "tagihan",
+        "nominal",
+        "harga jual",
         "bayar"
     )
 
     private val excludedAmountLineKeywords = listOf(
+        "sub total",
+        "subtotal",
+        "sub-total",
         "tunai",
         "cash",
         "kembali",
         "kembalian",
         "change",
         "diskon",
+        "potongan",
         "hemat",
         "voucher",
+        "ppn",
+        "pajak",
+        "tax",
+        "pb1",
+        "service charge",
+        "biaya layanan",
         "telp",
+        "telepon",
+        "wa ",
         "hp",
         "no.",
+        "nomor",
         "nota",
         "npwp",
         "tanggal",
-        "tgl"
+        "tgl",
+        "kasir",
+        "member",
+        "poin"
     )
 
-    // Matches Rupiah amounts like "Rp 48.500", "42.000,00", "275,000", "150000"
+    // Matches Rupiah amounts like "Rp 48.500", "42.000,00", "31.000,-", "275,000", "150000"
     private val currencyRegex = Regex(
-        """(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?|\d{4,10})(?!\d)""",
+        """(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2}|,-|-)?|\d{4,10})(?!\d)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -80,33 +104,48 @@ object ReceiptParser {
     fun parse(rawText: String): ParsedReceipt {
         val lines = rawText
             .lines()
-            .map { it.trim() }
+            .map { normalizeOcrLine(it) }
             .filter { it.isNotEmpty() }
 
         if (lines.isEmpty()) return ParsedReceipt()
 
         val fullLower = lines.joinToString("\n").lowercase()
+        val (inferredType, inferredCategory) = inferTypeAndCategory(fullLower)
 
         return ParsedReceipt(
+            type = inferredType,
             amount = extractAmount(lines),
             date = extractDate(fullLower),
-            category = inferCategory(fullLower),
+            category = inferredCategory,
             wallet = inferWallet(fullLower),
             description = extractMerchantDescription(lines)
         )
     }
 
+    /**
+     * Fixes common OCR quirks on receipts:
+     * - "31. 000" or "31 ,000" -> "31.000"
+     * - "45.OOO" or "45.00O" -> "45.000"
+     */
+    private fun normalizeOcrLine(line: String): String =
+        line.trim()
+            .replace(Regex("""(\d)\s*([.,])\s*(\d{3})"""), "$1$2$3")
+            .replace(Regex("""(\d[.,])[oO]{3}"""), "${'$'}1000")
+            .replace(Regex("""(\d[.,]\d)[oO]{2}"""), "${'$'}100")
+            .replace(Regex("""(\d[.,]\d{2})[oO]"""), "${'$'}10")
+
     private fun extractAmount(lines: List<String>): Long? {
-        // 1. Check lines containing total keywords (including next line if keyword line has no digits)
-        for (i in lines.indices) {
+        // 1. Scan from bottom to top for lines matching final total keywords
+        //    (ignoring subtotal, discount, tax, cash, and change lines)
+        for (i in lines.indices.reversed()) {
             val lower = lines[i].lowercase()
-            if (excludedAmountLineKeywords.any { lower.startsWith(it) }) continue
-            if (totalKeywords.any { lower.contains(it) }) {
+            if (isExcludedAmountLine(lower)) continue
+            if (primaryTotalKeywords.any { lower.contains(it) }) {
                 val sameLineAmounts = parseAmountsFromLine(lines[i])
                 if (sameLineAmounts.isNotEmpty()) {
                     return sameLineAmounts.last()
                 }
-                if (i + 1 < lines.size) {
+                if (i + 1 < lines.size && !isExcludedAmountLine(lines[i + 1].lowercase())) {
                     val nextLineAmounts = parseAmountsFromLine(lines[i + 1])
                     if (nextLineAmounts.isNotEmpty()) {
                         return nextLineAmounts.last()
@@ -115,21 +154,35 @@ object ReceiptParser {
             }
         }
 
-        // 2. Fallback: pick largest reasonable Rupiah value from non-excluded lines
+        // 2. Fallback: check if there's a "Sub Total" line if no Grand Total existed
+        for (i in lines.indices.reversed()) {
+            val lower = lines[i].lowercase()
+            if (lower.contains("sub total") || lower.contains("subtotal")) {
+                val amounts = parseAmountsFromLine(lines[i])
+                if (amounts.isNotEmpty()) return amounts.last()
+            }
+        }
+
+        // 3. Fallback: pick largest reasonable Rupiah value from non-excluded lines
         val candidates = mutableListOf<Long>()
         for (line in lines) {
             val lower = line.lowercase()
-            if (excludedAmountLineKeywords.any { lower.contains(it) }) continue
+            if (isExcludedAmountLine(lower)) continue
             if (isoDateRegex.containsMatchIn(line) || dmyDateRegex.containsMatchIn(line)) continue
             candidates.addAll(parseAmountsFromLine(line))
         }
         return candidates.maxOrNull()
     }
 
+    private fun isExcludedAmountLine(lower: String): Boolean =
+        excludedAmountLineKeywords.any { lower.contains(it) }
+
     private fun parseAmountsFromLine(line: String): List<Long> {
         val results = mutableListOf<Long>()
         for (match in currencyRegex.findAll(line)) {
             val rawNum = match.groupValues[1]
+                .removeSuffix(",-")
+                .removeSuffix("-")
             // Strip trailing ",00" or ".00" cents if preceded by thousands separator
             val withoutCents = when {
                 rawNum.length > 3 && (rawNum.endsWith(",00") || rawNum.endsWith(".00")) &&
@@ -178,9 +231,9 @@ object ReceiptParser {
         val digitalKeywords = listOf(
             "qris", "gopay", "ovo", "dana", "shopeepay", "linkaja",
             "transfer", "bca", "mandiri", "bri", "bni", "bsi", "jago",
-            "seabank", "debit", "kredit", "e-wallet", "m-banking"
+            "seabank", "debit", "kredit", "e-wallet", "m-banking", "va ", "virtual account"
         )
-        val cashKeywords = listOf("tunai", "cash")
+        val cashKeywords = listOf("tunai", "cash", "kontan")
         return when {
             digitalKeywords.any { lowerText.contains(it) } -> Wallet.DIGITAL
             cashKeywords.any { lowerText.contains(it) } -> Wallet.CASH
@@ -188,21 +241,84 @@ object ReceiptParser {
         }
     }
 
-    private fun inferCategory(lowerText: String): String? {
-        val rules: List<Pair<String, List<String>>> = listOf(
-            "Kesehatan" to listOf("apotek", "kimia farma", "k24", "century", "klinik", "rumah sakit", "rs ", "obat", "vitamin", "dokter"),
-            "Transportasi" to listOf("spbu", "pertamina", "shell", "pertamax", "pertalite", "parkir", "gojek", "goride", "gocar", "grab", "tol ", "krl", "mrt", "transjakarta", "bensin"),
-            "Utilitas" to listOf("pln", "listrik", "token", "pdam", "air ", "indihome", "biznet", "wifi", "internet", "pulsa", "paket data", "telkomsel", "xl "),
-            "Belanja" to listOf("indomaret", "alfamart", "alfamidi", "superindo", "hypermart", "transmart", "tokopedia", "shopee", "lazada", "tiktok shop", "minimarket", "supermarket", "mart"),
-            "Makanan" to listOf("kopi", "coffee", "cafe", "resto", "restoran", "warung", "makan", "ayam", "nasi", "mie", "bakso", "gofood", "grabfood", "shopeefood", "bakery", "roti", "tea", "boba"),
-            "Hiburan" to listOf("cgv", "xxi", "cinepolis", "bioskop", "netflix", "spotify", "steam", "game", "tiket")
+    private fun inferTypeAndCategory(lowerText: String): Pair<TransactionType, String> {
+        // 1. Check strong merchant/header rules first (highest priority)
+        val strongExpenseRules: List<Pair<String, List<String>>> = listOf(
+            "Kesehatan" to listOf(
+                "apotek", "apotik", "kimia farma", "k24", "k-24", "century", "guardian", "watsons",
+                "klinik", "puskesmas", "rumah sakit", "rsud", "rsia", "laboratorium", "prodia", "halodoc", "optik"
+            ),
+            "Transportasi" to listOf(
+                "spbu", "pertamina", "shell", "pertamax", "pertalite", "solar", "dexlite",
+                "parkir", "secure parking", "gojek", "goride", "gocar", "grab", "maxim", "bluebird",
+                "e-toll", "etoll", "flazz", "emoney", "krl", "mrt", "transjakarta", "whoosh", "kai", "bengkel", "ahass"
+            ),
+            "Utilitas" to listOf(
+                "pln", "token listrik", "tagihan listrik", "listrik", "pdam", "indihome", "biznet",
+                "first media", "myrepublic", "wifi", "paket data", "telkomsel", "indosat", "xl axiata", "smartfren", "elpiji", "bright gas"
+            ),
+            "Belanja" to listOf(
+                "indomaret", "alfamart", "alfamidi", "superindo", "hypermart", "transmart", "lottemart",
+                "tokopedia", "shopee", "lazada", "tiktok shop", "minimarket", "supermarket", "toserba",
+                "ace hardware", "mr diy", "miniso", "uniqlo", "matahari", "ikea", "fotocopy", "fotokopi", "laundry", "toko", "grosir"
+            ),
+            "Makanan" to listOf(
+                "kopi", "coffee", "cafe", "kafe", "resto", "restoran", "warung makan", "rumah makan", "rm ",
+                "warteg", "gofood", "grabfood", "shopeefood", "bakery", "bistro", "kedai", "depot", "kuliner", "catering"
+            ),
+            "Hiburan" to listOf(
+                "cgv", "xxi", "cinepolis", "bioskop", "cinema", "netflix", "spotify", "steam",
+                "timezone", "karaoke", "futsal", "badminton", "gym", "hotel", "traveloka", "tiket.com"
+            )
         )
-        for ((category, keywords) in rules) {
+
+        for ((category, keywords) in strongExpenseRules) {
             if (keywords.any { lowerText.contains(it) }) {
-                return category
+                return TransactionType.EXPENSE to category
             }
         }
-        return null
+
+        // 2. Check income keywords
+        val incomeRules: List<Pair<String, List<String>>> = listOf(
+            "Gaji" to listOf("slip gaji", "gaji pokok", "payroll", "salary", "upah"),
+            "Freelance" to listOf("freelance", "fee project", "honorarium", "invoice jasa"),
+            "Investasi" to listOf("dividen", "kupon obligasi", "imbal hasil", "bunga deposito", "reksadana"),
+            "Bonus" to listOf("thr", "tunjangan hari raya", "insentif", "bonus", "cashback")
+        )
+        for ((category, keywords) in incomeRules) {
+            if (keywords.any { lowerText.contains(it) }) {
+                return TransactionType.INCOME to category
+            }
+        }
+
+        // 3. Score item-level keywords for general receipts / handwritten notas
+        val itemRules: Map<String, List<String>> = mapOf(
+            "Makanan" to listOf(
+                "makan", "minum", "nasi", "ayam", "mie", "bakso", "soto", "sate", "bebek", "ikan",
+                "teh", "es ", "jus", "susu", "roti", "kue", "snack", "goreng", "bakar", "geprek",
+                "padang", "seblak", "martabak", "dimsum", "air mineral", "aqua"
+            ),
+            "Kesehatan" to listOf("obat", "vitamin", "paracetamol", "amoxicillin", "resep", "dokter", "medis", "masker"),
+            "Transportasi" to listOf("bensin", "bbm", "oli", "ban", "tambal", "cuci motor", "cuci mobil", "tol ", "taksi", "ojek", "ongkir", "kurir", "jne", "j&t", "sicepat"),
+            "Utilitas" to listOf("air ", "internet", "pulsa", "kuota", "gas ", "iuran", "ipl", "kebersihan"),
+            "Hiburan" to listOf("game", "voucher", "top up", "tiket", "wisata", "renang", "billiard"),
+            "Belanja" to listOf(
+                "nota", "kontan", "barang", "pcs", "lusin", "pack", "dus", "beras", "minyak", "gula",
+                "telur", "tepung", "sabun", "shampoo", "deterjen", "tisu", "baju", "celana", "sepatu",
+                "tas", "buku", "kertas", "print", "cuci", "setrika", "belanja"
+            )
+        )
+
+        val scores = itemRules.mapValues { (_, words) ->
+            words.count { lowerText.contains(it) }
+        }
+        val best = scores.maxByOrNull { it.value }
+        if (best != null && best.value > 0) {
+            return TransactionType.EXPENSE to best.key
+        }
+
+        // 4. Guaranteed fallback: any scanned receipt/nota defaults to EXPENSE -> "Belanja"
+        return TransactionType.EXPENSE to "Belanja"
     }
 
     private fun extractMerchantDescription(lines: List<String>): String? {
@@ -213,7 +329,9 @@ object ReceiptParser {
             "struk",
             "receipt",
             "welcome",
-            "selamat datang"
+            "selamat datang",
+            "nota kontan",
+            "nota pembayaran"
         )
         for (line in lines.take(4)) {
             val cleaned = line.replace(Regex("""[-=*_]{3,}"""), "").trim()
