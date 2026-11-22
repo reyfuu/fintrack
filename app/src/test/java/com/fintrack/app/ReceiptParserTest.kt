@@ -162,6 +162,113 @@ class ReceiptParserTest {
     }
 
     @Test
+    fun parse_realParkirDharmahusadaReceipt_extracts3000TransportasiAndDate() {
+        val raw = """
+            PUNCAK DHARMAHUSADA
+            Jl. Dr. Ir. H. Soekarno No.30-32
+            2026-11-16 19:07:21
+            Login ilham @ PK1
+            iket : DP226BG940509
+            opol : DP226BG94050920261116094048 - MOTOR
+            asuk : 2026-11-16 09:40:48
+            urasi : 9 Jam 26 Menit 33 Detik
+            arif : 3,000
+            ------------------------------------
+            erima kasih atas kunjungan anda.
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(3_000L, parsed.amount)
+        assertEquals("2026-11-16", parsed.date)
+        assertEquals("Transportasi", parsed.category)
+        assertEquals("PUNCAK DHARMAHUSADA", parsed.description)
+    }
+
+    @Test
+    fun parse_realAlfamartRestAreaReceipt_MergedAndSplitColumns_extracts17000BelanjaAndDate() {
+        val mergedRaw = """
+            Alfamart
+            ALFAMART REST AREA 66 A
+            ALFA TOWER LT.12, ALAM SUTERA,TANGERANG
+            JL TOL PANDAAN-MALANG PURWOSARI
+            NPWP : 01.336.238.9-054.000
+            REST AREA 66 A [R66A]
+            Bon M1X4-606-181183T5   Kasir : ELISA
+            AQUA AIR 600ML   1   6,500   6,500
+            PUCUK 500ML   1   10,500   10,500
+            KP BRANDING (L)   1   500   500
+            KP BRANDING (L)   -1   500   -500
+            Total Item   2   17,000
+            Tunai   50,000
+            Kembalian   33,000
+            PPN   DPP: 15,315   PPN: 1,684
+            Tgl. 18-11-2026 10:42:42 V.2026.9.2
+            MEMBER : AUDI ********
+            A-POIN ANDA 3874
+            2123 poin Anda akan expired pada
+            31-Oct-2028
+            STRUK ANDA AKAN DIKIRIM KE APLIKASI
+            ALFAGIFT
+            Potensi Poin Jika Anda Member 76
+            KRITIK&SARAN:1500959
+            SMS/WA: 081110640888
+        """.trimIndent()
+
+        val parsedMerged = ReceiptParser.parse(mergedRaw)
+        assertEquals(17_000L, parsedMerged.amount)
+        assertEquals("2026-11-18", parsedMerged.date)
+        assertEquals("Belanja", parsedMerged.category)
+        assertEquals(Wallet.CASH, parsedMerged.wallet)
+        assertEquals("ALFAMART REST AREA 66 A", parsedMerged.description)
+
+        // Also test when ML Kit separates left labels and right numbers into different blocks
+        val splitColumnsRaw = """
+            Alfamart
+            ALFAMART REST AREA 66 A
+            ALFA TOWER LT.12, ALAM SUTERA,TANGERANG
+            JL TOL PANDAAN-MALANG PURWOSARI
+            NPWP : 01.336.238.9-054.000
+            REST AREA 66 A [R66A]
+            Bon M1X4-606-181183T5
+            Kasir : ELISA
+            AQUA AIR 600ML
+            PUCUK 500ML
+            KP BRANDING (L)
+            KP BRANDING (L)
+            6,500
+            10,500
+            500
+            -500
+            Total Item
+            2
+            Tunai
+            Kembalian
+            PPN
+            17,000
+            50,000
+            33,000
+            DPP: 15,315   PPN: 1,684
+            Tgl. 18-11-2026 10:42:42 V.2026.9.2
+            MEMBER : AUDI ********
+            A-POIN ANDA 3874
+            2123 poin Anda akan expired pada
+            31-Oct-2028
+            STRUK ANDA AKAN DIKIRIM KE APLIKASI
+            ALFAGIFT
+            Potensi Poin Jika Anda Member 76
+            KRITIK&SARAN:1500959
+            SMS/WA: 081110640888
+        """.trimIndent()
+
+        val parsedSplit = ReceiptParser.parse(splitColumnsRaw)
+        assertEquals(17_000L, parsedSplit.amount)
+        assertEquals("2026-11-18", parsedSplit.date)
+        assertEquals("Belanja", parsedSplit.category)
+        assertEquals(Wallet.CASH, parsedSplit.wallet)
+        assertEquals("ALFAMART REST AREA 66 A", parsedSplit.description)
+    }
+
+    @Test
     fun parse_emptyTextReturnsEmptyParsedReceipt() {
         val parsed = ReceiptParser.parse("   ")
         assertNull(parsed.amount)
