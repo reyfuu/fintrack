@@ -1,5 +1,8 @@
 package com.fintrack.app.ui.form
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,17 +17,21 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
@@ -42,12 +49,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -55,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fintrack.app.domain.Categories
 import com.fintrack.app.domain.Formatters
+import com.fintrack.app.domain.ReceiptParser
 import com.fintrack.app.domain.Transaction
 import com.fintrack.app.domain.TransactionType
 import com.fintrack.app.domain.TransactionValidator
@@ -64,6 +74,7 @@ import com.fintrack.app.ui.theme.LocalFintrackColors
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +86,8 @@ fun TransactionSheet(
     onSave: (Transaction) -> Unit
 ) {
     val colors = LocalFintrackColors.current
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var type by remember(editData) { mutableStateOf(editData?.type ?: TransactionType.EXPENSE) }
@@ -84,8 +97,63 @@ fun TransactionSheet(
     var date by remember(editData) { mutableStateOf(editData?.date ?: LocalDate.now().toString()) }
     var description by remember(editData) { mutableStateOf(editData?.description ?: "") }
     var errorMsg by remember(editData) { mutableStateOf<String?>(null) }
+    var ocrSuccessMsg by remember(editData) { mutableStateOf<String?>(null) }
+    var isScanningOcr by remember { mutableStateOf(false) }
     var categoryMenuOpen by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
+
+    fun applyOcrText(rawText: String) {
+        val parsed = ReceiptParser.parse(rawText)
+        if (parsed.amount == null && parsed.description == null && parsed.date == null) {
+            errorMsg = "Teks struk tidak terbaca jelas. Coba foto lebih dekat/terang."
+            ocrSuccessMsg = null
+            return
+        }
+        errorMsg = null
+        parsed.amount?.let { amountText = it.toString() }
+        parsed.date?.let { date = it }
+        parsed.wallet?.let { wallet = it }
+        parsed.category?.let { guessed ->
+            if (guessed in Categories.forType(type)) {
+                category = guessed
+            } else {
+                type = TransactionType.EXPENSE
+                category = guessed
+            }
+        }
+        parsed.description?.let { desc ->
+            if (description.isBlank()) description = desc
+        }
+        ocrSuccessMsg = "Struk berhasil dipindai. Periksa kembali sebelum menyimpan."
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            isScanningOcr = true
+            errorMsg = null
+            runCatching { ReceiptOcrExtractor.recognizeFromBitmap(bitmap) }
+                .onSuccess { applyOcrText(it) }
+                .onFailure { err -> errorMsg = "Gagal memindai foto: ${err.message ?: "Error OCR"}" }
+            isScanningOcr = false
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch {
+            isScanningOcr = true
+            errorMsg = null
+            runCatching { ReceiptOcrExtractor.recognizeFromUri(context, uri) }
+                .onSuccess { applyOcrText(it) }
+                .onFailure { err -> errorMsg = "Gagal memindai gambar: ${err.message ?: "Error OCR"}" }
+            isScanningOcr = false
+        }
+    }
 
     val availableCategories = Categories.forType(type)
 
@@ -152,13 +220,71 @@ fun TransactionSheet(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = if (editData != null) "Perbarui data transaksi yang dipilih" else "Catat entri keuangan baru",
+                        text = if (editData != null) "Perbarui data transaksi yang dipilih" else "Catat manual atau scan struk belanja / QRIS",
                         color = colors.muted,
                         fontSize = 12.sp
                     )
                 }
                 TextButton(onClick = onDismiss) {
                     Text("Batal", color = colors.muted, fontSize = 13.sp)
+                }
+            }
+
+            // OCR Action Row (Foto Struk & Pilih Gambar)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FieldLabel("SCAN STRUK / NOTA (OCR OFFLINE)")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OcrActionButton(
+                        label = if (isScanningOcr) "Memindai…" else "Foto Struk",
+                        icon = Icons.Default.CameraAlt,
+                        enabled = !isScanningOcr && !isSaving,
+                        modifier = Modifier.weight(1f),
+                        onClick = { cameraLauncher.launch(null) }
+                    )
+                    OcrActionButton(
+                        label = if (isScanningOcr) "Memindai…" else "Pilih Gambar",
+                        icon = Icons.Default.Image,
+                        enabled = !isScanningOcr && !isSaving,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            galleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    )
+                }
+                if (isScanningOcr) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.brand
+                        )
+                        Text(
+                            text = "Membaca teks struk secara offline…",
+                            color = colors.muted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            if (ocrSuccessMsg != null && errorMsg == null && externalError == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.income.copy(alpha = 0.1f), RoundedCornerShape(6.dp))
+                        .border(1.dp, colors.income.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    Text(text = ocrSuccessMsg!!, color = colors.income, fontSize = 12.sp)
                 }
             }
 
@@ -225,7 +351,7 @@ fun TransactionSheet(
             FieldLabel("JUMLAH")
             OutlinedTextField(
                 value = amountText,
-                onValueChange = { raw -> amountText = raw.filter { it.isDigit() } },
+                onValueChange = { raw -> amountText = raw.filter { it in '0'..'9' } },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 prefix = { Text("Rp ", color = colors.muted, fontWeight = FontWeight.Medium) },
@@ -353,7 +479,7 @@ fun TransactionSheet(
             }
 
             Button(
-                enabled = !isSaving,
+                enabled = !isSaving && !isScanningOcr,
                 onClick = {
                     when (val result = TransactionValidator.validate(amountText, category, date, description)) {
                         is ValidationResult.Invalid -> errorMsg = result.message
@@ -395,6 +521,41 @@ fun TransactionSheet(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun OcrActionButton(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colors = LocalFintrackColors.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.brand.copy(alpha = 0.1f))
+            .border(1.dp, colors.brand.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.brand,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            color = colors.brand,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 
