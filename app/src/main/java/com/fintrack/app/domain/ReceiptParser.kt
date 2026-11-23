@@ -17,27 +17,29 @@ object ReceiptParser {
     // Ordered from most specific final-total keywords to general ones
     private val primaryTotalKeywords = listOf(
         "grand total",
-        "total item",
+        "total akhir",
         "total bayar",
-        "total belanja",
-        "jumlah tagihan",
+        "total dibayar",
+        "harus dibayar",
         "total tagihan",
+        "jumlah tagihan",
+        "total belanja",
         "total pembayaran",
         "total harga",
         "total transaksi",
-        "harus dibayar",
+        "total nota",
         "biaya parkir",
         "tarif",
         "arif :",
         "arif:",
         "netto",
+        "total item",
         "total",
-        "jumlah",
-        "jml",
         "tagihan",
         "nominal",
         "harga jual",
-        "bayar"
+        "jumlah",
+        "jml"
     )
 
     private val excludedAmountLineKeywords = listOf(
@@ -70,8 +72,8 @@ object ReceiptParser {
         "hp",
         "no.",
         "nomor",
-        "nota",
-        "bon ",
+        "no nota",
+        "no. nota",
         "npwp",
         "tanggal",
         "tgl",
@@ -163,6 +165,15 @@ object ReceiptParser {
             val lower = lines[i].lowercase()
             if (isExcludedAmountLine(lower)) continue
             if (matchesTotalKeyword(lower)) {
+                // Lines that only indicate item count (e.g. "Total Item : 5") must only be used
+                // if they contain a valid currency amount >= 500 (like Alfamart "Total Item 2 17,000")
+                if ((lower.contains("total item") || lower.contains("total qty") || lower.contains("item :"))
+                    && !lower.contains("total bayar") && !lower.contains("total belanja")
+                ) {
+                    val amounts = parseAmountsFromLine(lines[i], hasKeywordOnLine = true)
+                    if (amounts.isNotEmpty()) return amounts.last()
+                    continue
+                }
                 val sameLineAmounts = parseAmountsFromLine(lines[i], hasKeywordOnLine = true)
                 if (sameLineAmounts.isNotEmpty()) {
                     return sameLineAmounts.last()
@@ -179,6 +190,8 @@ object ReceiptParser {
         for (i in lines.indices.reversed()) {
             val lower = lines[i].lowercase()
             if (isExcludedAmountLine(lower)) continue
+            // Do NOT use "total item" or "total qty" lines as pointing labels for next line's amount
+            if (lower.contains("total item") || lower.contains("total qty") || lower.contains("item :")) continue
             if (matchesTotalKeyword(lower)) {
                 if (i + 1 < lines.size && !isExcludedAmountLine(lines[i + 1].lowercase())) {
                     val nextLineAmounts = parseAmountsFromLine(lines[i + 1], hasKeywordOnLine = true)
@@ -212,23 +225,28 @@ object ReceiptParser {
     /**
      * Looks for 3 consecutive non-excluded currency amounts (total, cash, change)
      * satisfying `total + change == cash` (e.g. 17,000 + 33,000 == 50,000).
+     * Searches from bottom upwards to avoid accidental item sums matching earlier in multi-item receipts.
      */
     private fun solveCashEquationTotal(lines: List<String>): Long? {
         val hasCashWords = lines.any {
             val l = it.lowercase()
-            l.contains("tunai") || l.contains("kembali") || l.contains("kembalian")
+            l.contains("tunai") || l.contains("kembali") || l.contains("kembalian") ||
+                l.contains("cash") || l.contains("change") || l.contains("bayar")
         }
         if (!hasCashWords) return null
 
         val lineAmounts = lines.mapNotNull { line ->
             val lower = line.lowercase()
-            if (lower.contains("ppn") || lower.contains("dpp") || lower.contains("npwp")) {
+            if (lower.contains("ppn") || lower.contains("dpp") || lower.contains("npwp") ||
+                lower.contains("telp") || lower.contains("sms") || lower.contains("wa:") ||
+                lower.contains("wa ") || lower.contains("tgl") || lower.contains("tanggal")
+            ) {
                 null
             } else {
                 parseAmountsFromLine(line, hasKeywordOnLine = false).lastOrNull()
             }
         }
-        for (i in 0..(lineAmounts.size - 3)) {
+        for (i in (lineAmounts.size - 3) downTo 0) {
             val totalCandidate = lineAmounts[i]
             val cashCandidate = lineAmounts[i + 1]
             val changeCandidate = lineAmounts[i + 2]
@@ -246,8 +264,34 @@ object ReceiptParser {
     private fun matchesTotalKeyword(lower: String): Boolean =
         primaryTotalKeywords.any { lower.contains(it) }
 
-    private fun isExcludedAmountLine(lower: String): Boolean =
-        excludedAmountLineKeywords.any { lower.contains(it) }
+    private fun isExcludedAmountLine(lower: String): Boolean {
+        // Exclude lines with explicit cash tendered / change keywords
+        val cashOrChangeWords = listOf(
+            "tunai", "cash", "kembali", "kembalian", "change",
+            "uang bayar", "uang diterima", "diterima", "jml bayar", "sisa bayar"
+        )
+        if (cashOrChangeWords.any { lower.contains(it) }) return true
+
+        // Standalone "bayar" or "dibayar" (without "total" or "harus") indicates tendered cash!
+        if ((lower.contains("bayar") || lower.contains("dibayar")) &&
+            !lower.contains("total") && !lower.contains("harus")
+        ) {
+            return true
+        }
+
+        // Grand total exceptions that might contain excluded words (e.g. "total belanja", "total tagihan", "total bayar", "total transaksi", "total akhir", "harus dibayar")
+        if (lower.contains("total bayar") || lower.contains("harus dibayar") ||
+            lower.contains("total dibayar") || lower.contains("total pembayaran") ||
+            lower.contains("grand total") || lower.contains("total belanja") ||
+            lower.contains("total tagihan") || lower.contains("jumlah tagihan") ||
+            lower.contains("total harga") || lower.contains("total transaksi") ||
+            lower.contains("total akhir") || lower.contains("total nota")
+        ) {
+            return false
+        }
+
+        return excludedAmountLineKeywords.any { lower.contains(it) }
+    }
 
     private fun parseAmountsFromLine(line: String, hasKeywordOnLine: Boolean): List<Long> {
         val results = mutableListOf<Long>()
@@ -341,7 +385,7 @@ object ReceiptParser {
             "transfer", "bca", "mandiri", "bri", "bni", "bsi", "jago",
             "seabank", "debit", "kredit", "e-wallet", "m-banking", "va ", "virtual account"
         )
-        val cashKeywords = listOf("tunai", "cash", "kontan")
+        val cashKeywords = listOf("tunai", "cash", "kontan", "kembali", "kembalian")
         return when {
             digitalKeywords.any { lowerText.contains(it) } -> Wallet.DIGITAL
             cashKeywords.any { lowerText.contains(it) } -> Wallet.CASH
@@ -353,44 +397,69 @@ object ReceiptParser {
         lines: List<String>,
         lowerText: String
     ): Pair<TransactionType, String> {
-        // 0. Top-priority retail chains (Alfamart, Indomaret, etc.) so store addresses like
-        //    "JL TOL PANDAAN-MALANG" or items like "AQUA AIR" never override the store category.
+        // 0. Food delivery & popular food chain checks FIRST (so "ShopeePay" or "GoPay" never overrides Makanan)
+        val foodDeliveryKeywords = listOf("gofood", "grabfood", "shopeefood")
+        if (foodDeliveryKeywords.any { lowerText.contains(it) }) {
+            return TransactionType.EXPENSE to "Makanan"
+        }
+
+        // Popular Indonesian restaurant, cafe, and food chains
+        val foodChains = listOf(
+            "gacoan", "mie gacoan", "kfc", "mcdonald", "mcd", "burger king", "a&w",
+            "hokben", "hoka hoka bento", "solaria", "pizza hut", "domino's", "phd",
+            "marugame", "yoshinoya", "richeese", "subway", "starbucks", "kopi kenangan",
+            "janji jiwa", "point coffee", "fore coffee", "tomoro", "chatime", "mixue",
+            "haus!", "d'cost", "dcost", "waroeng ss", "bebek kaleyo", "bebek sinjay",
+            "dapur solo", "sate khas senayan", "padang sederhana", "bakso boedjangan",
+            "mie mapan", "jco", "j.co", "breadtalk", "mako", "roti'o", "rotio", "holland bakery"
+        )
+        if (foodChains.any { lowerText.contains(it) }) {
+            return TransactionType.EXPENSE to "Makanan"
+        }
+
+        // 1. Top-priority retail chains (Alfamart, Indomaret, etc.)
+        // Note: ShopeePay is a payment method, so we check for Shopee platform only when NOT ShopeePay.
         val topRetailBrands = listOf(
             "alfamart", "alfagift", "alfamidi", "indomaret", "superindo",
-            "hypermart", "transmart", "lottemart", "farmers market", "ranch market",
-            "tokopedia", "shopee", "lazada", "tiktok shop", "ace hardware", "mr diy", "ikea", "miniso"
+            "hypermart", "transmart", "carrefour", "lottemart", "farmers market", "ranch market",
+            "grand lucky", "tiptop", "tip top", "yogya", "griya", "lawson", "family mart", "familymart",
+            "circle k", "bright store", "tokopedia", "lazada", "tiktok shop", "blibli",
+            "ace hardware", "mr diy", "mr. diy", "informa", "ikea", "miniso"
         )
-        if (topRetailBrands.any { lowerText.contains(it) }) {
+        if (topRetailBrands.any { lowerText.contains(it) } ||
+            (lowerText.contains("shopee") && !lowerText.contains("shopeepay") && !lowerText.contains("shopeefood"))
+        ) {
             return TransactionType.EXPENSE to "Belanja"
         }
 
-        // 1. Check strong merchant/ticket rules (including thermal-clipped parking tickets!)
+        // 2. Check strong merchant/ticket rules (including thermal-clipped parking tickets!)
         val strongExpenseRules: List<Pair<String, List<String>>> = listOf(
             "Kesehatan" to listOf(
                 "apotek", "apotik", "kimia farma", "k24", "k-24", "century", "guardian", "watsons",
-                "klinik", "puskesmas", "rumah sakit", "rsud", "rsia", "laboratorium", "prodia", "halodoc", "optik"
+                "klinik", "puskesmas", "rumah sakit", "rsud", "rsia", "laboratorium", "prodia", "halodoc", "alodokter", "optik", "toko obat", "farmasi"
             ),
             "Transportasi" to listOf(
-                "parkir", "parking", "secure parking", "nopol", "opol :", "opol:", "durasi", "urasi :",
-                "tarif :", "arif :", "- motor", "- mobil", "spbu", "pertamina", "shell", "pertamax",
-                "pertalite", "solar", "dexlite", "gojek", "goride", "gocar", "grab", "maxim", "bluebird",
-                "e-toll", "etoll", "flazz", "emoney", "krl", "mrt", "transjakarta", "whoosh", "bengkel", "ahass"
+                "parkir", "parking", "secure parking", "sky parking", "nopol", "opol :", "opol:", "durasi", "urasi :",
+                "tarif :", "arif :", "- motor", "- mobil", "spbu", "pertamina", "shell", "bp akr", "vivo energy", "pertamax",
+                "pertalite", "solar", "dexlite", "goride", "gocar", "grabbike", "grabcar", "maxim", "bluebird", "blue bird",
+                "taksi", "e-toll", "etoll", "flazz", "emoney", "krl", "mrt", "lrt", "transjakarta", "whoosh", "kereta api",
+                "kai ", "bengkel", "ahass", "tambal ban", "cuci motor", "cuci mobil"
             ),
             "Utilitas" to listOf(
-                "pln", "token listrik", "tagihan listrik", "listrik", "pdam", "indihome", "biznet",
-                "first media", "myrepublic", "wifi", "paket data", "telkomsel", "indosat", "xl axiata", "smartfren", "elpiji", "bright gas"
-            ),
-            "Belanja" to listOf(
-                "minimarket", "supermarket", "toserba", "uniqlo", "matahari",
-                "fotocopy", "fotokopi", "laundry", "toko", "grosir"
+                "pln", "token listrik", "tagihan listrik", "listrik", "pdam", "air bersih", "indihome", "biznet",
+                "first media", "myrepublic", "wifi", "paket data", "pulsa", "telkomsel", "indosat", "xl axiata", "smartfren", "by.u", "elpiji", "bright gas"
             ),
             "Makanan" to listOf(
                 "kopi", "coffee", "cafe", "kafe", "resto", "restoran", "warung makan", "rumah makan", "rm ",
-                "warteg", "gofood", "grabfood", "shopeefood", "bakery", "bistro", "kedai", "depot", "kuliner", "catering"
+                "warteg", "warung", "angkringan", "kantin", "food court", "bakery", "bistro", "kedai", "depot", "kuliner", "catering", "dapur"
+            ),
+            "Belanja" to listOf(
+                "minimarket", "supermarket", "swalayan", "toserba", "dept store", "matahari", "ramayana", "uniqlo", "h&m", "zara",
+                "fotocopy", "fotokopi", "laundry", "toko buku", "toko kelontong", "toko baju", "toko kain", "toko bangunan", "atk", "alat tulis", "grosir", "sembako"
             ),
             "Hiburan" to listOf(
-                "cgv", "xxi", "cinepolis", "bioskop", "cinema", "netflix", "spotify", "steam",
-                "timezone", "karaoke", "futsal", "badminton", "gym", "hotel", "traveloka", "tiket.com"
+                "cgv", "xxi", "cinema xxi", "cinepolis", "bioskop", "cinema", "netflix", "spotify", "steam",
+                "playstation", "timezone", "karaoke", "futsal", "badminton", "gym", "fitness", "hotel", "traveloka", "tiket.com"
             )
         )
 
@@ -400,7 +469,7 @@ object ReceiptParser {
             }
         }
 
-        // 2. Check income keywords
+        // 3. Check income keywords
         val incomeRules: List<Pair<String, List<String>>> = listOf(
             "Gaji" to listOf("slip gaji", "gaji pokok", "payroll", "salary", "upah"),
             "Freelance" to listOf("freelance", "fee project", "honorarium", "invoice jasa"),
@@ -413,21 +482,33 @@ object ReceiptParser {
             }
         }
 
-        // 3. Score item-level keywords for general receipts / handwritten notas
+        // 4. Score item-level keywords for general receipts / handwritten notas
         val itemRules: Map<String, List<String>> = mapOf(
             "Makanan" to listOf(
                 "makan", "minum", "nasi", "ayam", "mie", "bakso", "soto", "sate", "bebek", "ikan",
                 "teh", "es ", "jus", "susu", "roti", "kue", "snack", "goreng", "bakar", "geprek",
-                "padang", "seblak", "martabak", "dimsum", "air mineral", "aqua"
+                "padang", "seblak", "martabak", "dimsum", "air mineral", "aqua", "rawon", "pecel",
+                "rendang", "gulai", "sop ", "sup ", "capcay", "kwetiau", "bihun", "siomay", "batagor",
+                "pempek", "nugget", "sosis", "burger", "pizza", "kentang", "steak", "ramen", "sushi",
+                "boba", "kopi", "donat", "toast", "kerupuk", "sambal", "lalapan", "tahu", "tempe",
+                "telur", "seafood", "cumi", "udang", "daging", "sapi", "iga"
             ),
-            "Kesehatan" to listOf("obat", "vitamin", "paracetamol", "amoxicillin", "resep", "dokter", "medis", "masker"),
-            "Transportasi" to listOf("bensin", "bbm", "oli", "ban", "tambal", "cuci motor", "cuci mobil", "taksi", "ojek", "ongkir", "kurir", "jne", "j&t", "sicepat"),
+            "Kesehatan" to listOf(
+                "obat", "vitamin", "paracetamol", "amoxicillin", "panadol", "bodrex", "tolak angin",
+                "antangin", "betadine", "hansaplast", "perban", "plester", "kassa", "alkohol",
+                "masker", "termometer", "resep", "dokter", "medis", "strip", "sachet", "kapsul", "tablet"
+            ),
+            "Transportasi" to listOf(
+                "bensin", "bbm", "oli", "ban", "tambal", "cuci motor", "cuci mobil", "taksi", "ojek",
+                "ongkir", "kurir", "jne", "j&t", "sicepat", "pos indonesia", "wahana", "tiki", "anteraja"
+            ),
             "Utilitas" to listOf("internet", "pulsa", "kuota", "gas ", "iuran", "ipl", "kebersihan"),
             "Hiburan" to listOf("game", "voucher", "top up", "wisata", "renang", "billiard"),
             "Belanja" to listOf(
                 "nota", "kontan", "barang", "pcs", "lusin", "pack", "dus", "beras", "minyak", "gula",
                 "telur", "tepung", "sabun", "shampoo", "deterjen", "tisu", "baju", "celana", "sepatu",
-                "tas", "buku", "kertas", "print", "cuci", "setrika", "belanja"
+                "tas", "buku", "kertas", "pulpen", "pensil", "map ", "print", "cuci", "setrika",
+                "belanja", "sembako", "atk", "folio"
             )
         )
 
@@ -439,7 +520,7 @@ object ReceiptParser {
             return TransactionType.EXPENSE to best.key
         }
 
-        // 4. Guaranteed fallback: any scanned receipt/nota defaults to EXPENSE -> "Belanja"
+        // 5. Guaranteed fallback: any scanned receipt/nota defaults to EXPENSE -> "Belanja"
         return TransactionType.EXPENSE to "Belanja"
     }
 

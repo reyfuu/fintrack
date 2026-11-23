@@ -269,6 +269,181 @@ class ReceiptParserTest {
     }
 
     @Test
+    fun parse_multiItemGroceryReceipt_picksTotalNotCashTendered() {
+        val raw = """
+            TOKO KELONTONG BERKAH
+            Tgl: 23-11-2026
+            1. Susu Indomilk           10.000
+            2. Minyak Goreng 1L        25.000
+            3. Gula Pasir 1kg          15.000
+            4. Telur Ayam 1kg          28.000
+            ---------------------------------
+            TOTAL                      78.000
+            TUNAI                     100.000
+            KEMBALIAN                  22.000
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(78_000L, parsed.amount)
+        assertEquals("2026-11-23", parsed.date)
+        assertEquals("Belanja", parsed.category)
+        assertEquals(Wallet.CASH, parsed.wallet)
+    }
+
+    @Test
+    fun parse_multiItemRestaurantReceipt_withBayarLinePicksTotalNotBayar() {
+        val raw = """
+            WARUNG MAKAN BU KRIS
+            Jl. Manyar Kertoarjo 56 Surabaya
+            23/11/2026
+            Nasi Rawon Daging          35.000
+            Nasi Campur Spesial        30.000
+            Tahu Telor                 20.000
+            Es Teh Manis (x3)          15.000
+            ---------------------------------
+            SUB TOTAL                 100.000
+            TOTAL                     100.000
+            BAYAR                     150.000
+            KEMBALI                    50.000
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(100_000L, parsed.amount)
+        assertEquals("2026-11-23", parsed.date)
+        assertEquals("Makanan", parsed.category)
+        assertEquals(Wallet.CASH, parsed.wallet)
+    }
+
+    @Test
+    fun parse_multiItemCafeReceipt_withTableHeadersAndQrisPicksTotalAndDigitalWallet() {
+        val raw = """
+            KAFE KOPI SENJA
+            Nama Item       Qty    Harga     Jumlah
+            Americano        2    18.000     36.000
+            Croissant        1    25.000     25.000
+            Red Velvet Cake  1    32.000     32.000
+            Mineral Water    1    10.000     10.000
+            ---------------------------------------
+            Total                            103.000
+            QRIS BCA                         103.000
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(103_000L, parsed.amount)
+        assertEquals("Makanan", parsed.category)
+        assertEquals(Wallet.DIGITAL, parsed.wallet)
+    }
+
+    @Test
+    fun parse_supermarketMultiItemWithTotalItemAndDiscounts_picksTotalBayar() {
+        val raw = """
+            SUPERINDO CABANG RUNGKUT
+            INDOMIE AYAM BAWANG 5x 3.000     15.000
+            BERAS PANDAN WANGI 5KG           75.000
+            MINYAK GORENG SANIA 2L           34.000
+            SABUN MANDI LIFEBUOY             22.000
+            TISU PASEO 250S                  14.000
+            ---------------------------------------
+            SUBTOTAL                        160.000
+            DISKON MEMBER                   -10.000
+            PPN 11%                          16.500
+            TOTAL BAYAR                     166.500
+            TOTAL ITEM : 5
+            TUNAI                           200.000
+            KEMBALI                          33.500
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(166_500L, parsed.amount)
+        assertEquals("Belanja", parsed.category)
+        assertEquals(Wallet.CASH, parsed.wallet)
+    }
+
+    @Test
+    fun parse_chainRestaurantReceiptWithoutRestoKeyword_detectsMakananCategory() {
+        val raw = """
+            MIE GACOAN MERR
+            23-11-2026
+            1 Mie Hompimpa Lv 2              12.000
+            1 Mie Iblis Lv 3                 12.000
+            1 Udang Keju                     11.000
+            1 Es Gobak Sodor                 10.000
+            ---------------------------------------
+            Subtotal                         45.000
+            PB1 10%                           4.500
+            Total                            49.500
+            QRIS ShopeePay                   49.500
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(49_500L, parsed.amount)
+        assertEquals("Makanan", parsed.category)
+        assertEquals(Wallet.DIGITAL, parsed.wallet)
+    }
+
+    @Test
+    fun parse_receiptWithTotalWordInItemName_doesNotMistakeItemForGrandTotal() {
+        val raw = """
+            INDOMARET RAYA
+            1  TOTAL CARE MOUTHWASH 250ML    18.500
+            1  ROTI TAWAR SARI ROTI          15.000
+            1  ULTRA MILK COKLAT 1L          20.000
+            Total Item 3
+            TOTAL                            53.500
+            TUNAI                           100.000
+            KEMBALI                          46.500
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(53_500L, parsed.amount)
+        assertEquals("Belanja", parsed.category)
+        assertEquals(Wallet.CASH, parsed.wallet)
+    }
+
+    @Test
+    fun parse_multiItemStationeryStore_autoSelectsBelanjaCategory() {
+        val raw = """
+            TOKO BUKU & ATK BINTANG
+            1. Buku Tulis Sidu 1 Pack        45.000
+            2. Pulpen Hi-Tech 2 Pcs          30.000
+            3. Kertas HVS A4 80gr 1 Rim      58.000
+            ---------------------------------------
+            Total Belanja                   133.000
+            Bayar Tunai                     150.000
+            Kembalian                        17.000
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(133_000L, parsed.amount)
+        assertEquals("Belanja", parsed.category)
+        assertEquals(Wallet.CASH, parsed.wallet)
+    }
+
+    @Test
+    fun parse_multiItemSplitColumnsWith3Items_picksGrandTotalViaDeskewedMerging() {
+        val lines = listOf(
+            OcrTextLine(text = "MIE GACOAN MERR", top = 10, bottom = 30, left = 20),
+            OcrTextLine(text = "1 Mie Hompimpa Lv 2", top = 50, bottom = 70, left = 20),
+            OcrTextLine(text = "1 Mie Iblis Lv 3", top = 80, bottom = 100, left = 20),
+            OcrTextLine(text = "1 Udang Keju", top = 110, bottom = 130, left = 20),
+            OcrTextLine(text = "Total", top = 150, bottom = 170, left = 20),
+            OcrTextLine(text = "Tunai", top = 180, bottom = 200, left = 20),
+            OcrTextLine(text = "Kembali", top = 210, bottom = 230, left = 20),
+            OcrTextLine(text = "12.000", top = 52, bottom = 72, left = 280),
+            OcrTextLine(text = "12.000", top = 82, bottom = 102, left = 280),
+            OcrTextLine(text = "11.000", top = 112, bottom = 132, left = 280),
+            OcrTextLine(text = "35.000", top = 152, bottom = 172, left = 280),
+            OcrTextLine(text = "50.000", top = 182, bottom = 202, left = 280),
+            OcrTextLine(text = "15.000", top = 212, bottom = 232, left = 280)
+        )
+        val merged = mergeHorizontalOcrLines(lines)
+        val parsed = ReceiptParser.parse(merged)
+        assertEquals(35_000L, parsed.amount)
+        assertEquals("Makanan", parsed.category)
+        assertEquals(Wallet.CASH, parsed.wallet)
+    }
+
+    @Test
     fun parse_emptyTextReturnsEmptyParsedReceipt() {
         val parsed = ReceiptParser.parse("   ")
         assertNull(parsed.amount)

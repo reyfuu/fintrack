@@ -53,7 +53,7 @@ internal fun mergeHorizontalOcrLines(lines: List<OcrTextLine>): String {
         } else {
             val rowY = currentRow.map { deskewedY(it) }.average()
             val rowHeight = currentRow.map { it.height }.average()
-            val threshold = max(rowHeight, line.height.toDouble()) * 0.65
+            val threshold = max(rowHeight, line.height.toDouble()) * 0.85
             if (abs(deskewedY(line) - rowY) <= threshold) {
                 currentRow.add(line)
             } else {
