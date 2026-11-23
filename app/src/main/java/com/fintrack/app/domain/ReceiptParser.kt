@@ -37,7 +37,6 @@ object ReceiptParser {
         "total",
         "tagihan",
         "nominal",
-        "harga jual",
         "jumlah",
         "jml"
     )
@@ -46,6 +45,8 @@ object ReceiptParser {
         "sub total",
         "subtotal",
         "sub-total",
+        "harga jual",
+        "anda hemat",
         "tunai",
         "cash",
         "kembali",
@@ -99,8 +100,8 @@ object ReceiptParser {
         RegexOption.IGNORE_CASE
     )
 
-    private val isoDateRegex = Regex("""\b(20\d{2})[-/](0[1-9]|1[0-2])[-/](0[1-9]|[12]\d|3[01])\b""")
-    private val dmyDateRegex = Regex("""\b(0?[1-9]|[12]\d|3[01])[-/](0?[1-9]|1[0-2])[-/](20\d{2})\b""")
+    private val isoDateRegex = Regex("""\b(20\d{2})[-/.](0[1-9]|1[0-2])[-/.](0[1-9]|[12]\d|3[01])\b""")
+    private val dmyDateRegex = Regex("""\b(0?[1-9]|[12]\d|3[01])[-/.](0?[1-9]|1[0-2])[-/.](20\d{2}|\d{2})\b""")
     private val textMonthDateRegex = Regex(
         """\b(0?[1-9]|[12]\d|3[01])[-\s]+(jan|feb|mar|apr|mei|may|jun|jul|agu|aug|sep|okt|oct|nov|des|dec)[a-z]*[-\s]+(20\d{2})\b""",
         RegexOption.IGNORE_CASE
@@ -361,7 +362,12 @@ object ReceiptParser {
         dmyDateRegex.find(lower)?.let { m ->
             val d = m.groupValues[1].toInt()
             val mo = m.groupValues[2].toInt()
-            val y = m.groupValues[3].toInt()
+            val rawY = m.groupValues[3].toInt()
+            val y = if (rawY < 100) {
+                if (rawY < 70) 2000 + rawY else 1900 + rawY
+            } else {
+                rawY
+            }
             toIsoDateOrNull(y, mo, d)?.let { return it }
         }
         textMonthDateRegex.find(lower)?.let { m ->

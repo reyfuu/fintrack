@@ -269,6 +269,38 @@ class ReceiptParserTest {
     }
 
     @Test
+    fun parse_realIndomaretNota2Receipt_extracts12800BelanjaAndDate() {
+        val raw = """
+            Indomaret
+            RUNGKUT ASRI TIMUR 2 081133384947
+            JL. RUNGKUT ASRI TIMUR NO. 2
+            KEC. RUNGKUT, SURABAYA, 60293
+            10.11.26-09:47/4.6.0/FDT2-30364/NAGIT/02
+            CC CNDY A PCS 10.5 G   3   2900   8,700
+            VOUCHER :   (2,900)
+            FRESTEA TEH APEL 500   1   7000   7,000
+            TOTAL BELANJA :   12,800
+            TUNAI :   50,000
+            KEMBALI :   37,200
+            ANDA HEMAT :   2,900
+            PPN : DPP= 12,965 PPN= 1,556
+            HARGA JUAL :   14,144
+            LAYANAN KONSUMEN
+            1500 280 TELP 1500280
+            INDOMARET.CO.ID
+            LEBIH MUDAH DI INDOMARET
+            ONGKIR 1 JAM SAMPAI
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(12_800L, parsed.amount)
+        assertEquals("2026-11-10", parsed.date)
+        assertEquals("Belanja", parsed.category)
+        assertEquals(Wallet.CASH, parsed.wallet)
+        assertEquals("Indomaret", parsed.description)
+    }
+
+    @Test
     fun parse_multiItemGroceryReceipt_picksTotalNotCashTendered() {
         val raw = """
             TOKO KELONTONG BERKAH
