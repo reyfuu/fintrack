@@ -142,4 +142,110 @@ class FintrackAggregatorTest {
         assertEquals("Gaji", Categories.sanitizeForType("Gaji", TransactionType.INCOME))
         assertEquals("Lainnya", Categories.sanitizeForType("Lainnya", TransactionType.EXPENSE))
     }
+
+    @Test
+    fun filterByPeriod_filtersByYearAndMonthAccurately() {
+        val list = listOf(
+            tx(id = 1, type = TransactionType.EXPENSE, amount = 100_000L, date = "2025-12-05"),
+            tx(id = 2, type = TransactionType.EXPENSE, amount = 250_000L, date = "2025-06-15"),
+            tx(id = 3, type = TransactionType.EXPENSE, amount = 400_000L, date = "2026-12-10"),
+            tx(id = 4, type = TransactionType.INCOME, amount = 1_000_000L, date = "2026-11-01")
+        )
+
+        assertEquals(listOf(2026, 2025), FintrackAggregator.availableYears(list))
+
+        val year2025 = FintrackAggregator.filterByPeriod(list, year = 2025, month = null)
+        assertEquals(2, year2025.size)
+        assertEquals(350_000L, FintrackAggregator.computeSummary(year2025).totalExpense)
+
+        val decemberAll = FintrackAggregator.filterByPeriod(list, year = null, month = 12)
+        assertEquals(2, decemberAll.size)
+        assertEquals(500_000L, FintrackAggregator.computeSummary(decemberAll).totalExpense)
+
+        val december2026 = FintrackAggregator.filterByPeriod(list, year = 2026, month = 12)
+        assertEquals(1, december2026.size)
+        assertEquals(400_000L, FintrackAggregator.computeSummary(december2026).totalExpense)
+    }
+
+    @Test
+    fun computeWeeklySummary_groupsTransactionsByMondayToSundayWeek() {
+        val list = listOf(
+            // Week 1: Mon 2026-12-07 .. Sun 2026-12-13
+            tx(id = 1, type = TransactionType.EXPENSE, amount = 50_000L, date = "2026-12-07"),
+            tx(id = 2, type = TransactionType.EXPENSE, amount = 75_000L, date = "2026-12-12"),
+            tx(id = 3, type = TransactionType.INCOME, amount = 300_000L, date = "2026-12-10"),
+            // Week 2: Mon 2026-11-30 .. Sun 2026-12-06
+            tx(id = 4, type = TransactionType.EXPENSE, amount = 120_000L, date = "2026-12-02")
+        )
+        val weeks = FintrackAggregator.computeWeeklySummary(list)
+        assertEquals(2, weeks.size)
+        // Newest week first
+        assertEquals("2026-12-07", weeks[0].startDate)
+        assertEquals("2026-12-13", weeks[0].endDate)
+        assertEquals(300_000L, weeks[0].income)
+        assertEquals(125_000L, weeks[0].expense)
+        assertEquals(175_000L, weeks[0].balance)
+
+        assertEquals("2026-11-30", weeks[1].startDate)
+        assertEquals("2026-12-06", weeks[1].endDate)
+        assertEquals(0L, weeks[1].income)
+        assertEquals(120_000L, weeks[1].expense)
+        assertEquals(-120_000L, weeks[1].balance)
+    }
+
+    @Test
+    fun filterTransactions_sortsByEntryDateDescendingByDefault() {
+        val olderEntryDec = tx(
+            id = 1,
+            type = TransactionType.EXPENSE,
+            amount = 50_000L,
+            date = "2026-12-10"
+        ).copy(createdAt = 1_000L)
+        val newerEntryNov = tx(
+            id = 2,
+            type = TransactionType.EXPENSE,
+            amount = 18_900L,
+            date = "2026-11-18"
+        ).copy(createdAt = 2_000L)
+
+        val defaultSorted = FintrackAggregator.filterTransactions(
+            listOf(olderEntryDec, newerEntryNov),
+            com.fintrack.app.domain.HistoryFilter()
+        )
+        assertEquals(2L, defaultSorted.first().id)
+
+        val txDateSorted = FintrackAggregator.filterTransactions(
+            listOf(olderEntryDec, newerEntryNov),
+            com.fintrack.app.domain.HistoryFilter(
+                sortOrder = com.fintrack.app.domain.HistorySortOrder.TRANSACTION_DATE
+            )
+        )
+        assertEquals(1L, txDateSorted.first().id)
+    }
+
+    @Test
+    fun transfer_movesBalanceBetweenWalletsWithoutCountingAsIncomeOrExpense() {
+        fun tx(wallet: com.fintrack.app.domain.Wallet, amount: Long) = com.fintrack.app.domain.Transaction(
+            type = com.fintrack.app.domain.TransactionType.TRANSFER,
+            amount = amount,
+            category = "Transfer",
+            date = "2026-12-01",
+            wallet = wallet
+        )
+        val list = listOf(
+            tx(com.fintrack.app.domain.Wallet.CASH, 100L),
+            tx(com.fintrack.app.domain.Wallet.DIGITAL, 30L)
+        )
+
+        val wallets = com.fintrack.app.domain.FintrackAggregator.computeWalletSummary(list)
+        org.junit.Assert.assertEquals(-70L, wallets.cash.balance)
+        org.junit.Assert.assertEquals(70L, wallets.digital.balance)
+        org.junit.Assert.assertEquals(
+            com.fintrack.app.domain.Summary(),
+            com.fintrack.app.domain.FintrackAggregator.computeSummary(list)
+        )
+        org.junit.Assert.assertTrue(
+            com.fintrack.app.domain.FintrackAggregator.computeMonthlySummary(list).isEmpty()
+        )
+    }
 }

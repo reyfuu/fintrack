@@ -7,6 +7,7 @@ import com.fintrack.app.data.TransactionStore
 import com.fintrack.app.domain.CategoryBreakdown
 import com.fintrack.app.domain.FintrackAggregator
 import com.fintrack.app.domain.HistoryFilter
+import com.fintrack.app.domain.HistorySortOrder
 import com.fintrack.app.domain.MonthlySummary
 import com.fintrack.app.domain.Summary
 import com.fintrack.app.domain.Transaction
@@ -89,6 +90,10 @@ class FintrackViewModel(
 
     fun setSearchQuery(query: String) {
         filterFlow.update { it.copy(query = query) }
+    }
+
+    fun setSortOrder(sortOrder: HistorySortOrder) {
+        filterFlow.update { it.copy(sortOrder = sortOrder) }
     }
 
     fun clearSnackbar() {

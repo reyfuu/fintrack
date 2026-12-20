@@ -333,16 +333,27 @@ object ReceiptParser {
     }
 
     private fun extractDate(lines: List<String>): String? {
-        val nonExpiredLines = lines.filterNot { line ->
+        val nonExpiredLines = lines.filterIndexed { idx, line ->
             val l = line.lowercase()
-            l.contains("expired") || l.contains("exp ") || l.contains("berlaku")
+            val prev = if (idx > 0) lines[idx - 1].lowercase() else ""
+            val isExpiredLine = l.contains("expired") || l.contains("exp ") || l.contains("exp:") || l.contains("berlaku")
+            val followsExpiredPrompt = prev.contains("expired") || prev.contains("berlaku")
+            !isExpiredLine && !followsExpiredPrompt
         }
         val dateKeywordLines = nonExpiredLines.filter { line ->
             val l = line.lowercase()
-            l.contains("tgl") || l.contains("tanggal") || l.contains("masuk") ||
+            l.contains("tgl") || l.contains("tg1") || l.contains("tanggal") || l.contains("masuk") ||
                 l.contains("asuk") || l.contains("date") || l.contains("waktu")
         }
 
+        val maxPlausibleYear = LocalDate.now().year + 1
+        for (candidateGroup in listOf(dateKeywordLines, nonExpiredLines)) {
+            for (line in candidateGroup) {
+                val parsed = parseDateFromLine(line) ?: continue
+                val year = parsed.take(4).toIntOrNull() ?: continue
+                if (year <= maxPlausibleYear) return parsed
+            }
+        }
         for (candidateGroup in listOf(dateKeywordLines, nonExpiredLines, lines)) {
             for (line in candidateGroup) {
                 parseDateFromLine(line)?.let { return it }
@@ -360,15 +371,20 @@ object ReceiptParser {
             toIsoDateOrNull(y, mo, d)?.let { return it }
         }
         dmyDateRegex.find(lower)?.let { m ->
-            val d = m.groupValues[1].toInt()
+            val first = m.groupValues[1].toInt()
             val mo = m.groupValues[2].toInt()
-            val rawY = m.groupValues[3].toInt()
-            val y = if (rawY < 100) {
-                if (rawY < 70) 2000 + rawY else 1900 + rawY
-            } else {
-                rawY
+            val rawThird = m.groupValues[3].toInt()
+            val maxShortYear = (LocalDate.now().year % 100) + 1
+            if (rawThird < 100 && rawThird > maxShortYear && rawThird <= 31 && first in 20..maxShortYear) {
+                // Handle YY-MM-DD (e.g. "26-11-28" -> 2026-11-28 instead of 2028-11-26)
+                toIsoDateOrNull(2000 + first, mo, rawThird)?.let { return it }
             }
-            toIsoDateOrNull(y, mo, d)?.let { return it }
+            val y = if (rawThird < 100) {
+                if (rawThird < 70) 2000 + rawThird else 1900 + rawThird
+            } else {
+                rawThird
+            }
+            toIsoDateOrNull(y, mo, first)?.let { return it }
         }
         textMonthDateRegex.find(lower)?.let { m ->
             val d = m.groupValues[1].toInt()

@@ -476,6 +476,25 @@ class ReceiptParserTest {
     }
 
     @Test
+    fun parse_ignoresNextLinePointExpiration2028AndHandlesYyMmDdDate() {
+        val raw = """
+            ALFAMART CABANG RUNGKUT
+            26-11-28 19:20
+            ROTI TAWAR                 18.900
+            Total Item 1               18.900
+            Tunai                      20.000
+            Kembalian                   1.100
+            1500 poin Anda akan expired pada
+            30-Nov-2028
+        """.trimIndent()
+
+        val parsed = ReceiptParser.parse(raw)
+        assertEquals(18_900L, parsed.amount)
+        assertEquals("2026-11-28", parsed.date)
+        assertEquals("Belanja", parsed.category)
+    }
+
+    @Test
     fun parse_emptyTextReturnsEmptyParsedReceipt() {
         val parsed = ReceiptParser.parse("   ")
         assertNull(parsed.amount)

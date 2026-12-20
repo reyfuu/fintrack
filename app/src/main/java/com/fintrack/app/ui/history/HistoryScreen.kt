@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fintrack.app.domain.Formatters
+import com.fintrack.app.domain.HistorySortOrder
 import com.fintrack.app.domain.Transaction
 import com.fintrack.app.domain.TransactionType
 import com.fintrack.app.domain.Wallet
@@ -65,6 +66,7 @@ fun HistoryScreen(
     onTypeFilterChange: (TransactionType?) -> Unit,
     onWalletFilterChange: (Wallet?) -> Unit,
     onCategoryFilterChange: (String?) -> Unit,
+    onSortOrderChange: (HistorySortOrder) -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onEditClick: (Transaction) -> Unit,
     onDeleteClick: (Transaction) -> Unit,
@@ -182,6 +184,12 @@ fun HistoryScreen(
                         activeColor = colors.expense,
                         onClick = { onTypeFilterChange(TransactionType.EXPENSE) }
                     )
+                    FilterChipButton(
+                        label = "Transfer",
+                        selected = state.filter.type == TransactionType.TRANSFER,
+                        activeColor = colors.brand,
+                        onClick = { onTypeFilterChange(TransactionType.TRANSFER) }
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -262,6 +270,30 @@ fun HistoryScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Sort order row (Default: Tanggal Masuk / createdAt DESC)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Urutkan:",
+                        color = colors.muted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    HistorySortOrder.entries.forEach { order ->
+                        FilterChipButton(
+                            label = order.label,
+                            selected = state.filter.sortOrder == order,
+                            activeColor = colors.brand,
+                            onClick = { onSortOrderChange(order) }
+                        )
                     }
                 }
             }
@@ -346,6 +378,7 @@ private fun HistoryTransactionRow(
 ) {
     val colors = LocalFintrackColors.current
     val isIncome = tx.type == TransactionType.INCOME
+    val isTransfer = tx.type == TransactionType.TRANSFER
     val walletColor = if (tx.wallet == Wallet.DIGITAL) colors.digital else colors.cash
 
     Column(
@@ -367,7 +400,14 @@ private fun HistoryTransactionRow(
                 Box(
                     modifier = Modifier
                         .size(7.dp)
-                        .background(if (isIncome) colors.income else colors.expense, CircleShape)
+                        .background(
+                            when {
+                                isTransfer -> colors.brand
+                                isIncome -> colors.income
+                                else -> colors.expense
+                            },
+                            CircleShape
+                        )
                 )
                 Text(
                     text = tx.description.ifBlank { "—" },
@@ -380,7 +420,7 @@ private fun HistoryTransactionRow(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "${if (isIncome) "+" else "-"}${Formatters.formatIdr(tx.amount)}",
+                text = "${if (isTransfer) "" else if (isIncome) "+" else "-"}${Formatters.formatIdr(tx.amount)}",
                 color = if (isIncome) colors.income else colors.fg,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -421,7 +461,7 @@ private fun HistoryTransactionRow(
                         modifier = Modifier.size(11.dp)
                     )
                     Text(
-                        text = tx.wallet.label,
+                        text = if (isTransfer) "${tx.wallet.label} → ${tx.wallet.other.label}" else tx.wallet.label,
                         color = walletColor,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold

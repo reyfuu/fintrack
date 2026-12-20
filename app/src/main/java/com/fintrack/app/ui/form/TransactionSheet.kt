@@ -335,13 +335,20 @@ fun TransactionSheet(
                         category = Categories.sanitizeForType(category, TransactionType.EXPENSE)
                     }
                 )
+                SegmentedOption(
+                    label = "Transfer",
+                    selected = type == TransactionType.TRANSFER,
+                    activeColor = colors.brand,
+                    modifier = Modifier.weight(1f),
+                    onClick = { type = TransactionType.TRANSFER }
+                )
             }
 
             // Wallet segmented toggle
-            FieldLabel("DOMPET")
+            FieldLabel(if (type == TransactionType.TRANSFER) "ARAH TRANSFER" else "DOMPET")
             SegmentedRow {
                 SegmentedOption(
-                    label = "Cash",
+                    label = if (type == TransactionType.TRANSFER) "Cash → Digital" else "Cash",
                     icon = Icons.Default.Payments,
                     selected = wallet == Wallet.CASH,
                     activeColor = colors.cash,
@@ -349,7 +356,7 @@ fun TransactionSheet(
                     onClick = { wallet = Wallet.CASH }
                 )
                 SegmentedOption(
-                    label = "Digital",
+                    label = if (type == TransactionType.TRANSFER) "Digital → Cash" else "Digital",
                     icon = Icons.Default.CreditCard,
                     selected = wallet == Wallet.DIGITAL,
                     activeColor = colors.digital,
@@ -383,46 +390,48 @@ fun TransactionSheet(
                 )
             )
 
-            // Category selector
-            FieldLabel("KATEGORI")
-            Box {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(colors.elevated)
-                        .border(1.dp, colors.border, RoundedCornerShape(6.dp))
-                        .clickable { categoryMenuOpen = true }
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = category.ifBlank { "Pilih kategori…" },
-                        color = if (category.isNotBlank()) colors.fg else colors.subtle,
-                        fontSize = 14.sp
-                    )
-                    Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = colors.muted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = categoryMenuOpen,
-                    onDismissRequest = { categoryMenuOpen = false },
-                    modifier = Modifier.background(colors.surface)
-                ) {
-                    availableCategories.forEach { cat ->
-                        DropdownMenuItem(
-                            text = { Text(cat, color = colors.fg, fontSize = 14.sp) },
-                            onClick = {
-                                category = cat
-                                categoryMenuOpen = false
-                            }
+            if (type != TransactionType.TRANSFER) {
+                // Category selector
+                FieldLabel("KATEGORI")
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.elevated)
+                            .border(1.dp, colors.border, RoundedCornerShape(6.dp))
+                            .clickable { categoryMenuOpen = true }
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = category.ifBlank { "Pilih kategori…" },
+                            color = if (category.isNotBlank()) colors.fg else colors.subtle,
+                            fontSize = 14.sp
                         )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = colors.muted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = categoryMenuOpen,
+                        onDismissRequest = { categoryMenuOpen = false },
+                        modifier = Modifier.background(colors.surface)
+                    ) {
+                        availableCategories.forEach { cat ->
+                            DropdownMenuItem(
+                                text = { Text(cat, color = colors.fg, fontSize = 14.sp) },
+                                onClick = {
+                                    category = cat
+                                    categoryMenuOpen = false
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -492,7 +501,12 @@ fun TransactionSheet(
             Button(
                 enabled = !isSaving && !isScanningOcr,
                 onClick = {
-                    when (val result = TransactionValidator.validate(amountText, category, date, description)) {
+                    when (val result = TransactionValidator.validate(
+                        amountText,
+                        if (type == TransactionType.TRANSFER) type.label else category,
+                        date,
+                        description
+                    )) {
                         is ValidationResult.Invalid -> errorMsg = result.message
                         is ValidationResult.Valid -> {
                             errorMsg = null
@@ -525,6 +539,7 @@ fun TransactionSheet(
                         isSaving -> "Menyimpan…"
                         editData != null -> "Simpan Perubahan"
                         type == TransactionType.INCOME -> "Simpan Pemasukan"
+                        type == TransactionType.TRANSFER -> "Simpan Transfer"
                         else -> "Simpan Pengeluaran"
                     },
                     fontSize = 14.sp,

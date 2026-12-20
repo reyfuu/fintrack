@@ -2,7 +2,9 @@ package com.fintrack.app.domain
 
 enum class TransactionType(val dbValue: String, val label: String) {
     INCOME("income", "Pemasukan"),
-    EXPENSE("expense", "Pengeluaran");
+    EXPENSE("expense", "Pengeluaran"),
+    /** Pindah saldo antar dompet: [Transaction.wallet] asal, [Wallet.other] tujuan. */
+    TRANSFER("transfer", "Transfer");
 
     companion object {
         fun fromDb(value: String): TransactionType =
@@ -13,6 +15,8 @@ enum class TransactionType(val dbValue: String, val label: String) {
 enum class Wallet(val dbValue: String, val label: String, val title: String, val subtitle: String) {
     CASH("cash", "Cash", "Dompet Biasa", "Cash / Tunai"),
     DIGITAL("digital", "Digital", "Dompet Digital", "E-Wallet / QRIS");
+
+    val other: Wallet get() = if (this == CASH) DIGITAL else CASH
 
     companion object {
         fun fromDb(value: String): Wallet =
@@ -36,6 +40,7 @@ object Categories {
         when (type) {
             TransactionType.INCOME -> income
             TransactionType.EXPENSE -> expense
+            TransactionType.TRANSFER -> listOf(TransactionType.TRANSFER.label)
         }
 
     fun sanitizeForType(category: String, type: TransactionType): String =
@@ -73,15 +78,30 @@ data class MonthlySummary(
     val balance: Long
 )
 
+data class WeeklySummary(
+    val weekLabel: String,
+    val startDate: String,
+    val endDate: String,
+    val income: Long,
+    val expense: Long,
+    val balance: Long
+)
+
 data class CategoryBreakdown(
     val name: String,
     val amount: Long,
     val percentage: Float
 )
 
+enum class HistorySortOrder(val label: String) {
+    ENTRY_DATE("Tanggal Masuk"),
+    TRANSACTION_DATE("Tanggal Nota")
+}
+
 data class HistoryFilter(
     val type: TransactionType? = null,
     val wallet: Wallet? = null,
     val category: String? = null,
-    val query: String = ""
+    val query: String = "",
+    val sortOrder: HistorySortOrder = HistorySortOrder.ENTRY_DATE
 )

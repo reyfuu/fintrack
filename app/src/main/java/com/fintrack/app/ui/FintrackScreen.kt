@@ -216,6 +216,7 @@ fun FintrackScreen(
                 onTypeFilterChange = viewModel::setTypeFilter,
                 onWalletFilterChange = viewModel::setWalletFilter,
                 onCategoryFilterChange = viewModel::setCategoryFilter,
+                onSortOrderChange = viewModel::setSortOrder,
                 onSearchQueryChange = viewModel::setSearchQuery,
                 onEditClick = { tx ->
                     editingTx = tx

@@ -1,35 +1,27 @@
 package com.fintrack.app.ui.dashboard
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,157 +45,141 @@ fun MonthlyBarChart(
     modifier: Modifier = Modifier
 ) {
     val colors = LocalFintrackColors.current
-    var selectedIndex by remember(data) { mutableIntStateOf(data.lastIndex) }
+    val sortedNewestFirst = remember(data) {
+        data.sortedByDescending { it.month }
+    }
+    val maxAmount = remember(data) {
+        max(1L, data.maxOfOrNull { max(it.income, it.expense) } ?: 1L)
+    }
+    val totalIncome = remember(data) { data.sumOf { it.income } }
+    val totalExpense = remember(data) { data.sumOf { it.expense } }
+    val totalFlow = max(1L, totalIncome + totalExpense)
+    val incomeShare = (totalIncome.toFloat() / totalFlow.toFloat()).coerceIn(0f, 1f)
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        // Legend
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ChartLegendDot(color = colors.income, label = "Pemasukan")
-            ChartLegendDot(color = colors.expense, label = "Pengeluaran")
-        }
-
-        // Selected month tooltip banner
-        if (selectedIndex in data.indices) {
-            val selected = data[selectedIndex]
-            Spacer(modifier = Modifier.height(10.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.elevated, RoundedCornerShape(6.dp))
-                    .border(1.dp, colors.border, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = Formatters.formatMonthLabel(selected.month),
-                    color = colors.fg,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "+${Formatters.formatIdr(selected.income)}",
-                        color = colors.income,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(fontFeatureSettings = "tnum")
-                    )
-                    Text(
-                        text = "-${Formatters.formatIdr(selected.expense)}",
-                        color = colors.expense,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(fontFeatureSettings = "tnum")
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        val maxValue = remember(data) {
-            max(1L, data.maxOfOrNull { max(it.income, it.expense) } ?: 1L)
-        }
-
-        Canvas(
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Overall Cashflow Ratio Graphic Bar
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(210.dp)
-                .pointerInput(data) {
-                    detectTapGestures { tap ->
-                        if (data.isEmpty()) return@detectTapGestures
-                        val leftPad = 48.dp.toPx()
-                        val chartW = (size.width - leftPad - 8.dp.toPx()).coerceAtLeast(1f)
-                        val relX = (tap.x - leftPad).coerceIn(0f, chartW - 1f)
-                        val idx = ((relX / chartW) * data.size).toInt().coerceIn(0, data.lastIndex)
-                        selectedIndex = idx
-                    }
-                }
+                .background(colors.elevated, RoundedCornerShape(8.dp))
+                .border(1.dp, colors.border, RoundedCornerShape(8.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val leftPad = 48.dp.toPx()
-            val rightPad = 8.dp.toPx()
-            val topPad = 8.dp.toPx()
-            val bottomPad = 26.dp.toPx()
-            val chartW = (size.width - leftPad - rightPad).coerceAtLeast(1f)
-            val chartH = (size.height - topPad - bottomPad).coerceAtLeast(1f)
-
-            val labelPaint = android.graphics.Paint().apply {
-                isAntiAlias = true
-                color = colors.muted.toArgb()
-                textSize = 10.sp.toPx()
-            }
-
-            // Horizontal gridlines & Y ticks (4 steps)
-            val gridSteps = 4
-            for (step in 0..gridSteps) {
-                val fraction = step.toFloat() / gridSteps
-                val y = topPad + chartH * (1f - fraction)
-                drawLine(
-                    color = colors.border,
-                    start = Offset(leftPad, y),
-                    end = Offset(size.width - rightPad, y),
-                    strokeWidth = 1.dp.toPx()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ChartLegendValue(
+                    color = colors.income,
+                    label = "Pemasukan",
+                    amount = "+${Formatters.formatIdr(totalIncome)}"
                 )
-                val tickVal = (maxValue * fraction).toLong()
-                val label = Formatters.formatCompactIdr(tickVal)
-                labelPaint.textAlign = android.graphics.Paint.Align.RIGHT
-                drawContext.canvas.nativeCanvas.drawText(
-                    label,
-                    leftPad - 6.dp.toPx(),
-                    y + 3.5.dp.toPx(),
-                    labelPaint
+                ChartLegendValue(
+                    color = colors.expense,
+                    label = "Pengeluaran",
+                    amount = "-${Formatters.formatIdr(totalExpense)}",
+                    alignEnd = true
                 )
             }
 
-            val groupWidth = chartW / data.size
-            val barGap = 2.dp.toPx()
-            val barWidth = ((groupWidth * 0.68f) / 2f).coerceIn(4.dp.toPx(), 18.dp.toPx())
-            val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-
-            data.forEachIndexed { idx, item ->
-                val centerX = leftPad + groupWidth * (idx + 0.5f)
-
-                if (idx == selectedIndex) {
-                    drawRect(
-                        color = colors.brand.copy(alpha = 0.08f),
-                        topLeft = Offset(leftPad + groupWidth * idx, topPad),
-                        size = Size(groupWidth, chartH)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(colors.border)
+            ) {
+                if (totalIncome > 0L && totalExpense > 0L) {
+                    val clampedIncome = incomeShare.coerceIn(0.06f, 0.94f)
+                    Box(
+                        modifier = Modifier
+                            .weight(clampedIncome)
+                            .fillMaxHeight()
+                            .background(colors.income)
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f - clampedIncome)
+                            .fillMaxHeight()
+                            .background(colors.expense)
+                    )
+                } else if (totalIncome > 0L) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .background(colors.income)
+                    )
+                } else if (totalExpense > 0L) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .background(colors.expense)
                     )
                 }
+            }
+        }
 
-                val incomeH = (item.income.toFloat() / maxValue.toFloat()) * chartH
-                val expenseH = (item.expense.toFloat() / maxValue.toFloat()) * chartH
+        // Per-Month Horizontal Dual-Bar Comparison Cards (Newest Month First)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            sortedNewestFirst.forEach { item ->
+                val netColor = if (item.balance >= 0L) colors.income else colors.expense
+                val netPrefix = if (item.balance > 0L) "+" else ""
 
-                if (incomeH > 0f) {
-                    drawRoundRect(
-                        color = colors.income,
-                        topLeft = Offset(centerX - barWidth - barGap / 2f, topPad + chartH - incomeH),
-                        size = Size(barWidth, incomeH),
-                        cornerRadius = corner
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.elevated, RoundedCornerShape(8.dp))
+                        .border(1.dp, colors.border, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = Formatters.formatFullMonthYear(item.month),
+                            color = colors.fg,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "$netPrefix${Formatters.formatIdr(item.balance)}",
+                            color = netColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            modifier = Modifier
+                                .background(netColor.copy(alpha = 0.1f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    HorizontalMetricBar(
+                        label = "Masuk",
+                        formattedAmount = "+${Formatters.formatIdr(item.income)}",
+                        amount = item.income,
+                        maxAmount = maxAmount,
+                        barColor = colors.income,
+                        trackColor = colors.border
                     )
-                }
-                if (expenseH > 0f) {
-                    drawRoundRect(
-                        color = colors.expense,
-                        topLeft = Offset(centerX + barGap / 2f, topPad + chartH - expenseH),
-                        size = Size(barWidth, expenseH),
-                        cornerRadius = corner
-                    )
-                }
 
-                if (shouldShowMonthLabel(idx, data.size)) {
-                    labelPaint.textAlign = android.graphics.Paint.Align.CENTER
-                    drawContext.canvas.nativeCanvas.drawText(
-                        Formatters.formatMonthLabel(item.month).substringBefore(" "),
-                        centerX,
-                        size.height - 6.dp.toPx(),
-                        labelPaint
+                    HorizontalMetricBar(
+                        label = "Keluar",
+                        formattedAmount = "-${Formatters.formatIdr(item.expense)}",
+                        amount = item.expense,
+                        maxAmount = maxAmount,
+                        barColor = colors.expense,
+                        trackColor = colors.border
                     )
                 }
             }
@@ -212,21 +188,94 @@ fun MonthlyBarChart(
 }
 
 @Composable
-private fun ChartLegendDot(color: Color, label: String) {
+private fun HorizontalMetricBar(
+    label: String,
+    formattedAmount: String,
+    amount: Long,
+    maxAmount: Long,
+    barColor: Color,
+    trackColor: Color
+) {
     val colors = LocalFintrackColors.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
+    val fraction = if (amount <= 0L) {
+        0f
+    } else {
+        (amount.toFloat() / maxAmount.toFloat()).coerceIn(0.04f, 1f)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                color = colors.muted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = formattedAmount,
+                color = if (amount > 0L) barColor else colors.muted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(fontFeatureSettings = "tnum")
+            )
+        }
         Box(
             modifier = Modifier
-                .size(8.dp)
-                .background(color, CircleShape)
-        )
+                .fillMaxWidth()
+                .height(7.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(trackColor.copy(alpha = 0.55f))
+        ) {
+            if (fraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(barColor)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChartLegendValue(
+    color: Color,
+    label: String,
+    amount: String,
+    alignEnd: Boolean = false
+) {
+    val colors = LocalFintrackColors.current
+    Column(
+        horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(color, CircleShape)
+            )
+            Text(
+                text = label,
+                color = colors.muted,
+                fontSize = 11.sp
+            )
+        }
         Text(
-            text = label,
-            color = colors.muted,
-            fontSize = 12.sp
+            text = amount,
+            color = color,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            style = TextStyle(fontFeatureSettings = "tnum")
         )
     }
 }

@@ -10,7 +10,8 @@ object Formatters {
     private val indonesianLocale: Locale = Locale.forLanguageTag("id-ID")
     private val shortDateFormatter = DateTimeFormatter.ofPattern("d MMM", indonesianLocale)
     private val fullDateFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", indonesianLocale)
-    private val monthLabelFormatter = DateTimeFormatter.ofPattern("MMM yy", indonesianLocale)
+    private val monthLabelFormatter = DateTimeFormatter.ofPattern("MMM yyyy", indonesianLocale)
+    private val fullMonthYearFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", indonesianLocale)
 
     fun formatIdr(amount: Long): String {
         val sign = if (amount < 0L) "-" else ""
@@ -58,5 +59,9 @@ object Formatters {
 
     fun formatMonthLabel(yearMonth: String): String =
         runCatching { YearMonth.parse(yearMonth).format(monthLabelFormatter) }
+            .getOrDefault(yearMonth)
+
+    fun formatFullMonthYear(yearMonth: String): String =
+        runCatching { YearMonth.parse(yearMonth).format(fullMonthYearFormatter) }
             .getOrDefault(yearMonth)
 }
