@@ -20,3 +20,8 @@
 # Tooling
 .gstack/
 .superpowers/
+
+# Berkas lokal (hasil alat, foto struk, installer)
+graphify-out/
+/docs/*.jpeg
+/script.rpm.sh
